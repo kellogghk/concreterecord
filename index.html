@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="落石矢進度" />
+  <meta name="theme-color" content="#1a1a1a" />
+  <link rel="manifest" href="manifest.json" />
+  <link rel="apple-touch-icon" href="icon-192.png" />
+  <title>落石矢進度</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="app">
+    <!-- Header -->
+    <header class="header">
+      <div class="header-top">
+        <h1>落石矢進度</h1>
+        <button id="btn-settings" class="icon-btn" title="設定">⚙️</button>
+      </div>
+      <div class="date-row">
+        <button id="btn-prev-day" class="date-nav">‹</button>
+        <input type="date" id="current-date" />
+        <button id="btn-next-day" class="date-nav">›</button>
+        <button id="btn-today" class="today-btn">今日</button>
+      </div>
+    </header>
+
+    <!-- Summary Cards -->
+    <section class="summary">
+      <div class="card card-arrived">
+        <div class="card-label">已到石矢</div>
+        <div class="card-value" id="total-arrived">0.0</div>
+        <div class="card-unit">m³</div>
+      </div>
+      <div class="card card-remaining">
+        <div class="card-label">尚欠石矢</div>
+        <div class="card-value" id="total-remaining">0.0</div>
+        <div class="card-unit">m³</div>
+      </div>
+      <div class="card card-trucks">
+        <div class="card-label">預計仲要</div>
+        <div class="card-value" id="trucks-needed">—</div>
+        <div class="card-unit">架車</div>
+      </div>
+    </section>
+
+    <!-- Progress bar -->
+    <div class="progress-wrap">
+      <div class="progress-bar">
+        <div class="progress-fill" id="progress-fill"></div>
+      </div>
+      <div class="progress-text" id="progress-text">0%</div>
+    </div>
+
+    <!-- Target & Capacity info -->
+    <div class="info-row">
+      <div class="info-item">
+        <span class="info-label">當日目標</span>
+        <span class="info-value" id="display-target">—</span>
+      </div>
+      <div class="info-item">
+        <span class="info-label">平均車容</span>
+        <span class="info-value" id="display-capacity">—</span>
+      </div>
+      <div class="info-item">
+        <span class="info-label">已到車數</span>
+        <span class="info-value" id="truck-count">0</span>
+      </div>
+    </div>
+
+    <!-- Add Truck Form -->
+    <section class="add-section">
+      <h2>記錄石矢車</h2>
+      <div class="form-row">
+        <div class="form-group">
+          <label for="truck-volume">立方數 (m³)</label>
+          <input type="number" id="truck-volume" inputmode="decimal" step="0.1" min="0.1" placeholder="例如 7.5" />
+        </div>
+        <div class="form-group">
+          <label for="truck-time">到達時間</label>
+          <input type="time" id="truck-time" />
+        </div>
+      </div>
+      <button id="btn-add-truck" class="primary-btn">+ 加入記錄</button>
+    </section>
+
+    <!-- Truck List -->
+    <section class="list-section">
+      <div class="list-header">
+        <h2>今日車次記錄</h2>
+        <button id="btn-clear-day" class="text-btn danger">清空今日</button>
+      </div>
+      <div id="truck-list" class="truck-list">
+        <!-- trucks will be rendered here -->
+      </div>
+      <div id="empty-state" class="empty-state">
+        暫時未有記錄<br>請喺上面加入第一架車
+      </div>
+    </section>
+  </div>
+
+  <!-- Settings Modal -->
+  <div id="settings-modal" class="modal hidden">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h2>設定</h2>
+        <button id="btn-close-settings" class="icon-btn">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-group">
+          <label for="setting-target">當日需要總石矢量 (m³)</label>
+          <input type="number" id="setting-target" inputmode="decimal" step="0.5" min="0" placeholder="例如 120" />
+        </div>
+        <div class="form-group">
+          <label for="setting-capacity">每架石矢車平均容量 (m³)</label>
+          <input type="number" id="setting-capacity" inputmode="decimal" step="0.1" min="0.1" placeholder="例如 7.5" />
+        </div>
+        <p class="hint">呢啲設定會套用到目前選擇嘅日期。之後可以隨時改。</p>
+      </div>
+      <div class="modal-footer">
+        <button id="btn-save-settings" class="primary-btn">儲存設定</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
