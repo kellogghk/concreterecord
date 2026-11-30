@@ -90,15 +90,16 @@
     <section class="add-section">
       <h2>記錄石矢車到達</h2>
       <div class="form-row">
-        <div class="form-group" style="flex: 0.8;">
+        <!-- 三個輸入格大小統一為 1:1:1 -->
+        <div class="form-group">
           <label for="truck-plate">車牌</label>
-          <input type="text" id="truck-plate" placeholder="例如 AB1234" />
+          <input type="text" id="truck-plate" placeholder="AB1234" />
         </div>
-        <div class="form-group" style="flex: 0.8;">
+        <div class="form-group">
           <label for="truck-volume">立方數 (m³)</label>
           <input type="number" id="truck-volume" inputmode="decimal" step="0.1" min="0.1" placeholder="7.5" />
         </div>
-        <div class="form-group" style="flex: 1;">
+        <div class="form-group">
           <label for="truck-time">到達時間</label>
           <input type="time" id="truck-time" />
         </div>
