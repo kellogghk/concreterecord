@@ -197,6 +197,7 @@ html, body {
 .info-item {
   text-align: center;
   flex: 1;
+  overflow: hidden;
 }
 
 .info-label {
@@ -208,6 +209,10 @@ html, body {
 
 .info-value {
   font-weight: 600;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  display: block;
 }
 
 /* ETA Banner */
@@ -251,13 +256,13 @@ html, body {
 
 .form-row {
   display: flex;
-  gap: 8px; /* 稍微收窄 gap 令三格排得更好 */
+  gap: 8px; /* 三格平均分 */
   margin-bottom: 14px;
 }
 
 .form-group {
   flex: 1;
-  min-width: 0; /* 防止 input 撐爆 flex 格 */
+  min-width: 0; /* 解決 flex 撐爆問題 */
 }
 
 .form-group label {
@@ -267,7 +272,7 @@ html, body {
   margin-bottom: 6px;
 }
 
-/* 統一 input 大小同字體 */
+/* 統一 input 大小 */
 .form-group input {
   width: 100%;
   background: var(--bg);
@@ -378,6 +383,7 @@ html, body {
   display: flex;
   gap: 8px;
   flex-wrap: wrap;
+  align-items: center;
 }
 
 .truck-plate {
