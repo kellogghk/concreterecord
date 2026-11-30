@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="落石矢進度" />
+  <meta name="theme-color" content="#1a1a1a" />
+  <link rel="manifest" href="manifest.json" />
+  <link rel="apple-touch-icon" href="icon-192.png" />
+  <title>落石矢進度</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="app">
+    <!-- Header -->
+    <header class="header">
+      <div class="header-top">
+        <h1>落石矢進度</h1>
+        <div class="header-actions">
+          <button id="btn-export-csv" class="icon-btn" title="匯出 Excel (CSV)">📊</button>
+          <button id="btn-backup" class="icon-btn" title="資料備份與還原">💾</button>
+          <button id="btn-settings" class="icon-btn" title="設定">⚙️</button>
+        </div>
+      </div>
+      <div class="date-row">
+        <button id="btn-prev-day" class="date-nav">‹</button>
+        <input type="date" id="current-date" />
+        <button id="btn-next-day" class="date-nav">›</button>
+        <button id="btn-today" class="today-btn">今日</button>
+      </div>
+    </header>
+
+    <!-- Summary Cards -->
+    <section class="summary">
+      <div class="card card-arrived">
+        <div class="card-label">已到石矢</div>
+        <div class="card-value" id="total-arrived">0.0</div>
+        <div class="card-unit">m³</div>
+      </div>
+      <div class="card card-remaining">
+        <div class="card-label">尚欠石矢</div>
+        <div class="card-value" id="total-remaining">0.0</div>
+        <div class="card-unit">m³</div>
+      </div>
+      <div class="card card-trucks">
+        <div class="card-label">預計仲要</div>
+        <div class="card-value" id="trucks-needed">—</div>
+        <div class="card-unit">架車</div>
+      </div>
+    </section>
+
+    <!-- Progress bar -->
+    <div class="progress-wrap">
+      <div class="progress-bar">
+        <div class="progress-fill" id="progress-fill"></div>
+      </div>
+      <div class="progress-text" id="progress-text">0%</div>
+    </div>
+
+    <!-- Target & Capacity info -->
+    <div class="info-row">
+      <div class="info-item">
+        <span class="info-label">當日目標</span>
+        <span class="info-value" id="display-target">—</span>
+      </div>
+      <div class="info-item">
+        <span class="info-label">石矢規格</span>
+        <span class="info-value" id="display-spec">—</span>
+      </div>
+      <div class="info-item">
+        <span class="info-label">平均車容</span>
+        <span class="info-value" id="display-capacity">—</span>
+      </div>
+      <div class="info-item">
+        <span class="info-label">已到車數</span>
+        <span class="info-value" id="truck-count">0</span>
+      </div>
+    </div>
+
+    <!-- 預計完工時間 -->
+    <div class="eta-banner" id="eta-banner" style="display: none;">
+      <span class="eta-icon">⏱️</span>
+      <span class="eta-text">預估剩餘時間：<strong id="eta-duration">計算中...</strong></span>
+      <span class="eta-time">預計 <strong id="eta-finish-time">--:--</strong> 完成</span>
+    </div>
+
+    <!-- Add Truck Form -->
+    <section class="add-section">
+      <h2>記錄石矢車到達</h2>
+      <div class="form-row">
+        <div class="form-group" style="flex: 0.8;">
+          <label for="truck-plate">車牌</label>
+          <input type="text" id="truck-plate" placeholder="例如 AB1234" />
+        </div>
+        <div class="form-group" style="flex: 0.8;">
+          <label for="truck-volume">立方數 (m³)</label>
+          <input type="number" id="truck-volume" inputmode="decimal" step="0.1" min="0.1" placeholder="7.5" />
+        </div>
+        <div class="form-group" style="flex: 1;">
+          <label for="truck-time">到達時間</label>
+          <input type="time" id="truck-time" />
+        </div>
+      </div>
+      <button id="btn-add-truck" class="primary-btn">+ 加入記錄</button>
+    </section>
+
+    <!-- Truck List -->
+    <section class="list-section">
+      <div class="list-header">
+        <h2>車次記錄</h2>
+        <button id="btn-clear-day" class="text-btn danger">清空今日</button>
+      </div>
+      <div id="truck-list" class="truck-list">
+        <!-- trucks will be rendered here -->
+      </div>
+      <div id="empty-state" class="empty-state">
+        暫時未有記錄<br>請喺上面加入第一架車
+      </div>
+    </section>
+  </div>
+
+  <!-- Settings Modal -->
+  <div id="settings-modal" class="modal hidden">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h2>設定</h2>
+        <button id="btn-close-settings" class="icon-btn">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-group">
+          <label for="setting-target">當日需要總石矢量 (m³)</label>
+          <input type="number" id="setting-target" inputmode="decimal" step="0.5" min="0" placeholder="例如 120" />
+        </div>
+        <div class="form-group">
+          <label for="setting-spec">石矢規格 (可選)</label>
+          <input type="text" id="setting-spec" placeholder="例如 D45/20/150" />
+        </div>
+        <div class="form-group">
+          <label for="setting-capacity">每架石矢車平均容量 (m³)</label>
+          <input type="number" id="setting-capacity" inputmode="decimal" step="0.1" min="0.1" placeholder="例如 7.5" />
+        </div>
+        <p class="hint">呢啲設定會套用到目前選擇嘅日期。之後可以隨時改。</p>
+      </div>
+      <div class="modal-footer">
+        <button id="btn-save-settings" class="primary-btn">儲存設定</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Edit Truck Modal -->
+  <div id="edit-modal" class="modal hidden">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h2>修改記錄</h2>
+        <button id="btn-close-edit" class="icon-btn">✕</button>
+      </div>
+      <div class="modal-body">
+        <input type="hidden" id="edit-id" />
+        <div class="form-group">
+          <label for="edit-plate">車牌</label>
+          <input type="text" id="edit-plate" placeholder="例如 AB1234" />
+        </div>
+        <div class="form-group">
+          <label for="edit-volume">立方數 (m³)</label>
+          <input type="number" id="edit-volume" inputmode="decimal" step="0.1" min="0.1" />
+        </div>
+        <div class="form-group">
+          <label for="edit-time">到達時間</label>
+          <input type="time" id="edit-time" />
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button id="btn-save-edit" class="primary-btn">儲存修改</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Backup Modal -->
+  <div id="backup-modal" class="modal hidden">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h2>資料備份與還原</h2>
+        <button id="btn-close-backup" class="icon-btn">✕</button>
+      </div>
+      <div class="modal-body">
+        <p class="hint" style="margin-bottom: 16px;">因為資料只存在手機瀏覽器，建議定期下載備份，以免換手機或清除瀏覽器資料時遺失。</p>
+        <button id="btn-download-backup" class="primary-btn" style="background: var(--blue); margin-bottom: 12px;">📥 下載備份檔</button>
+        
+        <div class="form-group" style="margin-top: 20px; border-top: 1px solid var(--border); padding-top: 16px;">
+          <label for="import-file">上傳備份檔還原資料</label>
+          <input type="file" id="import-file" accept=".json" style="padding: 8px; background: var(--bg);" />
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
