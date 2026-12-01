@@ -11,6 +11,7 @@
   --warning: #FFA726;
   --blue: #42A5F5;
   --radius: 12px;
+  --safe-top: env(safe-area-inset-top, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
 }
 
