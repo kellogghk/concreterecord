@@ -59,6 +59,7 @@
     editPlate: document.getElementById('edit-plate'),
     editVolume: document.getElementById('edit-volume'),
     editTime: document.getElementById('edit-time'),
+    editCompletedTime: document.getElementById('edit-completed-time'),
     editCubes: document.getElementById('edit-cubes'),
     editSlump: document.getElementById('edit-slump'),
     editRemark: document.getElementById('edit-remark'),
@@ -97,6 +98,7 @@
   }
 
   function timeDiffMinutes(start, end) {
+    if (!start || !end) return 0;
     const [sh, sm] = start.split(':').map(Number);
     const [eh, em] = end.split(':').map(Number);
     let diff = (eh * 60 + em) - (sh * 60 + sm);
@@ -140,7 +142,6 @@
     localStorage.setItem('concreteProgress', JSON.stringify(data));
   }
 
-  // 取得當日數據，並處理數據結構升級（兼容舊版單槽數據）
   function getDayData(dateStr) {
     if (!data[dateStr]) {
       data[dateStr] = { slots: [], currentSlotId: null };
@@ -148,7 +149,6 @@
     
     let day = data[dateStr];
 
-    // 兼容性處理：如果發現舊版數據
     if (!day.slots && day.trucks) {
       const legacySlot = {
         id: generateId(),
@@ -158,14 +158,10 @@
         capacity: day.capacity || null,
         trucks: day.trucks || []
       };
-      day = {
-        slots: [legacySlot],
-        currentSlotId: legacySlot.id
-      };
+      day = { slots: [legacySlot], currentSlotId: legacySlot.id };
       data[dateStr] = day;
     }
 
-    // 確保每個 slot 內的資料結構完整
     day.slots.forEach(slot => {
       if (!slot.trucks) slot.trucks = [];
       slot.trucks.forEach(t => {
@@ -177,14 +173,12 @@
       });
     });
 
-    // 如果冇任何槽，自動新增一個
     if (day.slots.length === 0) {
       const newSlot = createNewSlotObj(day.slots.length + 1);
       day.slots.push(newSlot);
       day.currentSlotId = newSlot.id;
     }
 
-    // 確認 currentSlotId 有效
     if (!day.currentSlotId || !day.slots.find(s => s.id === day.currentSlotId)) {
       day.currentSlotId = day.slots[0].id;
     }
@@ -216,7 +210,6 @@
 
     el.dateInput.value = currentDate;
 
-    // Render Slot Tabs
     el.slotTabs.innerHTML = '';
     day.slots.forEach(s => {
       const btn = document.createElement('button');
@@ -230,12 +223,10 @@
       el.slotTabs.appendChild(btn);
     });
 
-    // Slot info
     el.slotNameDisplay.textContent = slot.name;
     el.displayTarget.textContent = slot.target != null ? slot.target + ' m³' : '未設定';
     el.displaySpec.textContent = slot.spec ? slot.spec : '未設定';
 
-    // Calculate
     const arrived = slot.trucks.reduce((sum, t) => sum + t.volume, 0);
     const target = slot.target != null ? slot.target : 0;
     const remaining = Math.max(0, target - arrived);
@@ -261,7 +252,6 @@
 
     updateETA(slot, remaining, neededTrucks);
 
-    // Render Trucks
     const trucks = [...slot.trucks].reverse();
     el.truckList.innerHTML = '';
 
@@ -284,7 +274,7 @@
               <div class="truck-info">
                 ${t.plate ? `<span class="truck-plate">${t.plate}</span>` : ''}
                 <span>到達: ${t.time}</span>
-                ${isDone ? `<span style="color:var(--primary)">完成: ${t.completedTime}</span>` : ''}
+                ${isDone ? `<span style="color:var(--primary)">完成: ${t.completedTime} (用咗 ${durationMins} 分鐘)</span>` : ''}
               </div>
               <div class="truck-tags">
                 ${t.slump ? `<span class="tag tag-blue">Slump: ${t.slump}</span>` : ''}
@@ -298,7 +288,7 @@
           </div>
           <div class="action-btns">
             ${isDone 
-              ? `<button class="btn-action btn-complete done">✅ 已完成 (${durationMins}m)</button>`
+              ? `<button class="btn-action btn-undo" data-id="${t.id}">↩️ 取消完成</button>`
               : `<button class="btn-action btn-complete" data-id="${t.id}">⏱️ 標記完成</button>`
             }
             <button class="btn-action btn-edit" data-id="${t.id}">✏️ 改</button>
@@ -368,7 +358,6 @@
 
     saveAllData();
     
-    // 清空表單
     el.truckPlate.value = '';
     el.truckVolume.value = '';
     el.truckCubes.value = '';
@@ -385,6 +374,15 @@
     const truck = slot.trucks.find(t => t.id === id);
     if (!truck) return;
     truck.completedTime = nowTimeString();
+    saveAllData();
+    render();
+  }
+
+  function undoComplete(id) {
+    const slot = getCurrentSlot();
+    const truck = slot.trucks.find(t => t.id === id);
+    if (!truck) return;
+    truck.completedTime = null;
     saveAllData();
     render();
   }
@@ -425,6 +423,7 @@
     el.editPlate.value = truck.plate || '';
     el.editVolume.value = truck.volume;
     el.editTime.value = truck.time;
+    el.editCompletedTime.value = truck.completedTime || '';
     el.editCubes.value = truck.cubes || '';
     el.editSlump.value = truck.slump || '';
     el.editRemark.value = truck.remark || '';
@@ -435,6 +434,7 @@
     const id = el.editId.value;
     const volStr = el.editVolume.value.trim();
     const time = el.editTime.value;
+    const completedTime = el.editCompletedTime.value; // 如果清空咗，就係空字串
 
     if (!volStr || isNaN(volStr) || parseFloat(volStr) <= 0) {
       alert('請輸入有效嘅立方數');
@@ -451,6 +451,8 @@
       truck.plate = el.editPlate.value.trim().toUpperCase();
       truck.volume = parseFloat(volStr);
       truck.time = time;
+      // 如果用戶清空完成時間，就設為 null
+      truck.completedTime = completedTime ? completedTime : null;
       truck.cubes = parseInt(el.editCubes.value) || 0;
       truck.slump = el.editSlump.value.trim();
       truck.remark = el.editRemark.value.trim();
@@ -514,12 +516,10 @@
     const totalVol = trucks.reduce((sum, t) => sum + t.volume, 0);
     const startTime = trucks[0].time;
     
-    // 收槽時間：最後一架車嘅完成時間，如果未撳完成，就當係到達時間
     const lastTruck = trucks[trucks.length - 1];
     const endTime = lastTruck.completedTime || lastTruck.time;
     const totalDuration = timeDiffMinutes(startTime, endTime);
 
-    // 磚仔統計
     const cubeTrucks = trucks.filter(t => t.cubes > 0);
     const totalCubes = cubeTrucks.reduce((sum, t) => sum + t.cubes, 0);
 
@@ -651,31 +651,29 @@
     const btnEdit = e.target.closest('.btn-edit');
     if (btnEdit) openEditModal(btnEdit.dataset.id);
 
-    const btnComplete = e.target.closest('.btn-complete:not(.done)');
+    const btnComplete = e.target.closest('.btn-complete');
     if (btnComplete) markComplete(btnComplete.dataset.id);
+
+    const btnUndo = e.target.closest('.btn-undo');
+    if (btnUndo) undoComplete(btnUndo.dataset.id);
   });
 
-  // Nav & Settings
   document.getElementById('btn-settings').addEventListener('click', openSettings);
   el.btnCloseSettings.addEventListener('click', () => el.settingsModal.classList.add('hidden'));
   el.btnSaveSettings.addEventListener('click', saveSettings);
   el.btnDeleteSlot.addEventListener('click', deleteSlot);
 
-  // Edit Modal
   el.btnCloseEdit.addEventListener('click', () => el.editModal.classList.add('hidden'));
   el.btnSaveEdit.addEventListener('click', saveEdit);
 
-  // Report Modal
   el.btnCloseReport.addEventListener('click', () => el.reportModal.classList.add('hidden'));
   el.btnCloseReportBottom.addEventListener('click', () => el.reportModal.classList.add('hidden'));
 
-  // Backup Modal
   el.btnBackup.addEventListener('click', () => el.backupModal.classList.remove('hidden'));
   el.btnCloseBackup.addEventListener('click', () => el.backupModal.classList.add('hidden'));
   el.btnDownloadBackup.addEventListener('click', downloadBackup);
   el.importFile.addEventListener('change', importBackup);
 
-  // Dates
   el.btnPrev.addEventListener('click', () => {
     const d = parseDate(currentDate);
     d.setDate(d.getDate() - 1);

@@ -174,25 +174,35 @@
       </div>
       <div class="modal-body">
         <input type="hidden" id="edit-id" />
-        <div class="form-group">
-          <label for="edit-plate">車牌</label>
-          <input type="text" id="edit-plate" autocapitalize="characters" />
+        <div class="form-row">
+          <div class="form-group">
+            <label for="edit-plate">車牌</label>
+            <input type="text" id="edit-plate" autocapitalize="characters" />
+          </div>
+          <div class="form-group">
+            <label for="edit-volume">立方數 (m³)</label>
+            <input type="number" id="edit-volume" inputmode="decimal" step="0.1" />
+          </div>
         </div>
-        <div class="form-group">
-          <label for="edit-volume">立方數 (m³)</label>
-          <input type="number" id="edit-volume" inputmode="decimal" step="0.1" />
+        <div class="form-row">
+          <div class="form-group">
+            <label for="edit-time">到達時間</label>
+            <input type="time" id="edit-time" />
+          </div>
+          <div class="form-group">
+            <label for="edit-completed-time">完成時間 (清空即取消完成)</label>
+            <input type="time" id="edit-completed-time" />
+          </div>
         </div>
-        <div class="form-group">
-          <label for="edit-time">到達時間</label>
-          <input type="time" id="edit-time" />
-        </div>
-        <div class="form-group">
-          <label for="edit-cubes">做磚仔 (粒)</label>
-          <input type="number" id="edit-cubes" inputmode="numeric" step="1" min="0" />
-        </div>
-        <div class="form-group">
-          <label for="edit-slump">Slump Test</label>
-          <input type="text" id="edit-slump" />
+        <div class="form-row">
+          <div class="form-group">
+            <label for="edit-cubes">做磚仔 (粒)</label>
+            <input type="number" id="edit-cubes" inputmode="numeric" step="1" min="0" />
+          </div>
+          <div class="form-group">
+            <label for="edit-slump">Slump Test</label>
+            <input type="text" id="edit-slump" />
+          </div>
         </div>
         <div class="form-group">
           <label for="edit-remark">備註 Remark</label>
