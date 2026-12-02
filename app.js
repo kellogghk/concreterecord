@@ -28,6 +28,7 @@
     // Inputs
     truckPlate: document.getElementById('truck-plate'),
     truckVolume: document.getElementById('truck-volume'),
+    truckMixTime: document.getElementById('truck-mix-time'),
     truckTime: document.getElementById('truck-time'),
     truckCubes: document.getElementById('truck-cubes'),
     truckSlump: document.getElementById('truck-slump'),
@@ -58,6 +59,7 @@
     editId: document.getElementById('edit-id'),
     editPlate: document.getElementById('edit-plate'),
     editVolume: document.getElementById('edit-volume'),
+    editMixTime: document.getElementById('edit-mix-time'),
     editTime: document.getElementById('edit-time'),
     editCompletedTime: document.getElementById('edit-completed-time'),
     editCubes: document.getElementById('edit-cubes'),
@@ -82,6 +84,9 @@
     btnNext: document.getElementById('btn-next-day'),
     btnToday: document.getElementById('btn-today'),
     btnClearDay: document.getElementById('btn-clear-day'),
+
+    // Toast
+    toast: document.getElementById('toast'),
   };
 
   // ---------- Helpers ----------
@@ -129,6 +134,19 @@
     return `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
   }
 
+  function showToast(msg) {
+    el.toast.textContent = msg;
+    el.toast.classList.add('show');
+    
+    if (el.toast.timeoutId) {
+      clearTimeout(el.toast.timeoutId);
+    }
+    
+    el.toast.timeoutId = setTimeout(() => {
+      el.toast.classList.remove('show');
+    }, 2000);
+  }
+
   function loadAllData() {
     try {
       const raw = localStorage.getItem('concreteProgress');
@@ -166,6 +184,7 @@
       if (!slot.trucks) slot.trucks = [];
       slot.trucks.forEach(t => {
         if (t.plate === undefined) t.plate = '';
+        if (t.mixTime === undefined) t.mixTime = '';
         if (t.completedTime === undefined) t.completedTime = null;
         if (t.cubes === undefined) t.cubes = 0;
         if (t.slump === undefined) t.slump = '';
@@ -263,6 +282,9 @@
         const realIndex = slot.trucks.length - idx;
         const isDone = !!t.completedTime;
         const durationMins = isDone ? timeDiffMinutes(t.time, t.completedTime) : 0;
+        
+        // 計算運輸時間 (到達 - 加英泥)
+        const transportMins = (t.mixTime && t.time) ? timeDiffMinutes(t.mixTime, t.time) : null;
 
         const item = document.createElement('div');
         item.className = `truck-item ${isDone ? 'completed' : ''}`;
@@ -273,7 +295,9 @@
               <div class="truck-vol">${t.volume.toFixed(1)} m³</div>
               <div class="truck-info">
                 ${t.plate ? `<span class="truck-plate">${t.plate}</span>` : ''}
+                ${t.mixTime ? `<span style="color:var(--text)">英泥: ${t.mixTime}</span>` : ''}
                 <span>到達: ${t.time}</span>
+                ${transportMins !== null ? `<span style="color:var(--warning)">(運: ${transportMins}分)</span>` : ''}
                 ${isDone ? `<span style="color:var(--primary)">完成: ${t.completedTime} (用咗 ${durationMins} 分鐘)</span>` : ''}
               </div>
               <div class="truck-tags">
@@ -331,6 +355,7 @@
   function addTruck() {
     const plate = el.truckPlate.value.trim().toUpperCase();
     const volStr = el.truckVolume.value.trim();
+    const mixTime = el.truckMixTime.value;
     const cubes = parseInt(el.truckCubes.value) || 0;
     const slump = el.truckSlump.value.trim();
     const remark = el.truckRemark.value.trim();
@@ -349,6 +374,7 @@
       id: generateId(),
       plate: plate,
       volume,
+      mixTime: mixTime,
       time: time, 
       completedTime: null,
       cubes: cubes,
@@ -360,12 +386,16 @@
     
     el.truckPlate.value = '';
     el.truckVolume.value = '';
+    el.truckMixTime.value = '';
     el.truckCubes.value = '';
     el.truckSlump.value = '';
     el.truckRemark.value = '';
     el.truckTime.value = nowTimeString();
     
     render();
+    
+    showToast(`✅ 已成功加入 ${plate || '石矢車'} (${volume} m³)`);
+    
     el.truckVolume.focus();
   }
 
@@ -376,6 +406,7 @@
     truck.completedTime = nowTimeString();
     saveAllData();
     render();
+    showToast(`✅ 已完成 #${truck.plate || '車輛'}`);
   }
 
   function undoComplete(id) {
@@ -385,6 +416,7 @@
     truck.completedTime = null;
     saveAllData();
     render();
+    showToast(`↩️ 已取消完成狀態`);
   }
 
   function deleteTruck(id) {
@@ -422,6 +454,7 @@
     el.editId.value = id;
     el.editPlate.value = truck.plate || '';
     el.editVolume.value = truck.volume;
+    el.editMixTime.value = truck.mixTime || '';
     el.editTime.value = truck.time;
     el.editCompletedTime.value = truck.completedTime || '';
     el.editCubes.value = truck.cubes || '';
@@ -434,7 +467,7 @@
     const id = el.editId.value;
     const volStr = el.editVolume.value.trim();
     const time = el.editTime.value;
-    const completedTime = el.editCompletedTime.value; // 如果清空咗，就係空字串
+    const completedTime = el.editCompletedTime.value; 
 
     if (!volStr || isNaN(volStr) || parseFloat(volStr) <= 0) {
       alert('請輸入有效嘅立方數');
@@ -450,14 +483,15 @@
     if (truck) {
       truck.plate = el.editPlate.value.trim().toUpperCase();
       truck.volume = parseFloat(volStr);
+      truck.mixTime = el.editMixTime.value;
       truck.time = time;
-      // 如果用戶清空完成時間，就設為 null
       truck.completedTime = completedTime ? completedTime : null;
       truck.cubes = parseInt(el.editCubes.value) || 0;
       truck.slump = el.editSlump.value.trim();
       truck.remark = el.editRemark.value.trim();
       saveAllData();
       render();
+      showToast(`✅ 記錄已更新`);
     }
     el.editModal.classList.add('hidden');
   }
@@ -550,14 +584,34 @@
 
       <div class="report-section">
         <div class="report-title">車輛明細</div>
-        ${trucks.map((t, i) => `
-          <div style="margin-bottom: 8px; font-size: 0.85rem; padding-bottom: 4px; border-bottom: 1px solid var(--surface2);">
-            <strong>#${i+1} ${t.plate || '無車牌'}</strong> - ${t.volume}m³ (${t.time})<br>
-            ${t.slump ? `Slump: ${t.slump} | ` : ''} 
-            ${t.cubes > 0 ? `磚仔: ${t.cubes}粒 | ` : ''}
-            ${t.remark ? `<span style="color:var(--warning)">Remark: ${t.remark}</span>` : ''}
+        ${trucks.map((t, i) => {
+          const isDone = !!t.completedTime;
+          const duration = isDone ? timeDiffMinutes(t.time, t.completedTime) : 0;
+          const transport = (t.mixTime && t.time) ? timeDiffMinutes(t.mixTime, t.time) : null;
+          
+          const mixTimeDisplay = t.mixTime ? `英泥: ${t.mixTime} | ` : '';
+          const transportDisplay = transport !== null ? ` | <span style="color:var(--warning)">運輸: ${transport}分</span>` : '';
+          
+          const timeDisplay = isDone 
+            ? `到達: ${t.time} 至 完成: ${t.completedTime} <span style="color:var(--primary)">(用咗 ${duration} 分鐘)</span>`
+            : `到達: ${t.time} <span style="color:var(--text-dim)">(未完成)</span>`;
+
+          return `
+          <div style="margin-bottom: 12px; font-size: 0.85rem; padding-bottom: 8px; border-bottom: 1px solid var(--surface2);">
+            <div style="display: flex; justify-content: space-between; margin-bottom: 4px;">
+              <strong style="font-size: 0.95rem;">#${i+1} ${t.plate || '無車牌'}</strong>
+              <strong style="color:var(--primary)">${t.volume}m³</strong>
+            </div>
+            <div style="color:var(--text); margin-bottom: 4px;">
+              ${mixTimeDisplay}${timeDisplay}${transportDisplay}
+            </div>
+            <div style="color:var(--text-dim);">
+              ${t.slump ? `Slump: ${t.slump} | ` : ''} 
+              ${t.cubes > 0 ? `🧱 磚仔: ${t.cubes}粒 | ` : ''}
+            </div>
+            ${t.remark ? `<div style="color:var(--warning); margin-top: 2px;">📝 ${t.remark}</div>` : ''}
           </div>
-        `).join('')}
+        `}).join('')}
       </div>
     `;
 
@@ -574,11 +628,11 @@
     }
 
     let csvContent = "\uFEFF"; 
-    csvContent += "日期,槽名稱,規格,車次,車牌,立方數 (m³),到達時間,完成時間,用時(分鐘),磚仔(粒),Slump,備註\n";
+    csvContent += "日期,槽名稱,規格,車次,車牌,立方數 (m³),加英泥時間,到達時間,完成時間,用時(分鐘),磚仔(粒),Slump,備註\n";
 
     slot.trucks.forEach((t, idx) => {
       const duration = t.completedTime ? timeDiffMinutes(t.time, t.completedTime) : '';
-      csvContent += `${currentDate},${slot.name},${slot.spec || ''},${idx + 1},${t.plate || ''},${t.volume},${t.time},${t.completedTime || ''},${duration},${t.cubes || 0},${t.slump || ''},${t.remark || ''}\n`;
+      csvContent += `${currentDate},${slot.name},${slot.spec || ''},${idx + 1},${t.plate || ''},${t.volume},${t.mixTime || ''},${t.time},${t.completedTime || ''},${duration},${t.cubes || 0},${t.slump || ''},${t.remark || ''}\n`;
     });
 
     csvContent += `\n總計,${slot.trucks.reduce((sum, t) => sum + t.volume, 0).toFixed(1)},\n`;

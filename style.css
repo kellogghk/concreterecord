@@ -117,6 +117,7 @@ html, body {
 .tag { font-size: 0.75rem; padding: 2px 6px; border-radius: 4px; background: var(--surface2); color: var(--text); }
 .tag-blue { background: rgba(66, 165, 245, 0.2); color: #90CAF9; }
 .tag-orange { background: rgba(255, 167, 38, 0.2); color: #FFCC80; }
+.tag-purple { background: rgba(156, 39, 176, 0.2); color: #CE93D8; }
 .tag-remark { font-size: 0.8rem; color: #FFCC80; font-style: italic; margin-top: 2px;}
 
 .truck-right { display: flex; align-items: center; gap: 8px; }
@@ -153,5 +154,30 @@ html, body {
 .report-val { font-weight: 600; }
 .report-list { margin-top: 8px; padding-left: 16px; font-size: 0.9rem; color: var(--text); }
 .report-list li { margin-bottom: 4px; }
+
+/* Toast Notification */
+.toast {
+  position: fixed;
+  bottom: 40px;
+  left: 50%;
+  transform: translateX(-50%) translateY(20px);
+  background: var(--primary);
+  color: #fff;
+  padding: 12px 24px;
+  border-radius: 30px;
+  font-size: 1rem;
+  font-weight: 600;
+  box-shadow: 0 4px 12px rgba(0,0,0,0.3);
+  opacity: 0;
+  visibility: hidden;
+  transition: all 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+  z-index: 9999;
+  pointer-events: none;
+}
+.toast.show {
+  opacity: 1;
+  visibility: visible;
+  transform: translateX(-50%) translateY(0);
+}
 
 .hidden { display: none !important; }
