@@ -1,6 +1,9 @@
 (function () {
   'use strict';
 
+  // App 版本：每次出新版，呢度同 sw.js 嘅 CACHE_NAME 一齊改（v1、v2、v3…）
+  const APP_VERSION = 'v1';
+
   // ---------- State ----------
   let currentDate = formatDate(new Date());
   let data = loadAllData();
@@ -33,7 +36,7 @@
     truckVolume: document.getElementById('truck-volume'),
     truckMixTime: document.getElementById('truck-mix-time'),
     truckTime: document.getElementById('truck-time'),
-    truckCubes: document.getElementById('truck-cubes'),
+    truckBodyNumber: document.getElementById('truck-body-number'),
     truckSlump: document.getElementById('truck-slump'),
     truckRemark: document.getElementById('truck-remark'),
     truckSpec: document.getElementById('truck-spec'),
@@ -66,7 +69,7 @@
     editMixTime: document.getElementById('edit-mix-time'),
     editTime: document.getElementById('edit-time'),
     editCompletedTime: document.getElementById('edit-completed-time'),
-    editCubes: document.getElementById('edit-cubes'),
+    editBodyNumber: document.getElementById('edit-body-number'),
     editSlump: document.getElementById('edit-slump'),
     editRemark: document.getElementById('edit-remark'),
     editSpec: document.getElementById('edit-spec'),
@@ -234,7 +237,8 @@
         if (t.plate === undefined) t.plate = '';
         if (t.mixTime === undefined) t.mixTime = '';
         if (t.completedTime === undefined) t.completedTime = null;
-        if (t.cubes === undefined) t.cubes = 0;
+        if (t.cubes === undefined) t.cubes = 0; // 舊資料保留，唔再顯示
+        if (t.bodyNumber === undefined) t.bodyNumber = '';
         if (t.slump === undefined) t.slump = '';
         if (t.remark === undefined) t.remark = '';
         if (t.deliveryNote === undefined) t.deliveryNote = '';
@@ -472,7 +476,7 @@
                 ${t.spec ? `<span class="tag tag-spec">${escapeHtml(t.spec)}</span>` : ''}
                 ${t.cumulativeVolume != null ? `<span class="tag tag-cumulative">累計: ${Number(t.cumulativeVolume).toFixed(1)} m³</span>` : ''}
                 ${t.slump ? `<span class="tag tag-blue">Slump: ${escapeHtml(t.slump)}</span>` : ''}
-                ${t.cubes > 0 ? `<span class="tag tag-orange">🧱 磚仔: ${t.cubes} 粒</span>` : ''}
+                ${t.bodyNumber ? `<span class="tag tag-orange">車身編號: ${escapeHtml(t.bodyNumber)}</span>` : ''}
               </div>
               ${t.remark ? `<div class="tag-remark">📝 ${escapeHtml(t.remark)}</div>` : ''}
             </div>
@@ -527,7 +531,7 @@
     const plate = el.truckPlate.value.trim().toUpperCase();
     const volStr = el.truckVolume.value.trim();
     const mixTime = el.truckMixTime.value;
-    const cubes = parseInt(el.truckCubes.value) || 0;
+    const bodyNumber = el.truckBodyNumber.value.trim();
     const slump = el.truckSlump.value.trim();
     const remark = el.truckRemark.value.trim();
     const spec = el.truckSpec ? el.truckSpec.value.trim() : '';
@@ -549,7 +553,7 @@
       mixTime: mixTime,
       time: time, 
       completedTime: null,
-      cubes: cubes,
+      bodyNumber: bodyNumber,
       slump: slump,
       remark: remark,
       spec: spec,
@@ -564,7 +568,7 @@
     el.truckPlate.value = '';
     el.truckVolume.value = '';
     el.truckMixTime.value = '';
-    el.truckCubes.value = '';
+    el.truckBodyNumber.value = '';
     el.truckSlump.value = '';
     el.truckRemark.value = '';
     el.truckTime.value = nowTimeString();
@@ -710,8 +714,8 @@
     // 槽上面顯示邊幾款規格，會跟車次記錄自動計。
     if (parsed.spec && !slot.spec) slot.spec = parsed.spec;
 
-    // 如果掃描前已經填咗磚仔 / Slump / 備註，一併帶入呢架車
-    const cubes = parseInt(el.truckCubes.value) || 0;
+    // QR Code 入面冇車身編號；如果掃描前已經填咗車身編號 / Slump / 備註，一併帶入呢架車
+    const bodyNumber = el.truckBodyNumber.value.trim();
     const slump = el.truckSlump.value.trim();
     const remark = el.truckRemark.value.trim();
 
@@ -722,7 +726,7 @@
       mixTime: parsed.mixTime || '',
       time: nowTimeString(),
       completedTime: null,
-      cubes,
+      bodyNumber,
       slump,
       remark,
       spec: parsed.spec || '',
@@ -737,7 +741,7 @@
     el.truckPlate.value = '';
     el.truckVolume.value = '';
     el.truckMixTime.value = '';
-    el.truckCubes.value = '';
+    el.truckBodyNumber.value = '';
     el.truckSlump.value = '';
     el.truckRemark.value = '';
     if (el.truckSpec) el.truckSpec.value = parsed.spec || '';
@@ -1150,7 +1154,7 @@
     el.editMixTime.value = truck.mixTime || '';
     el.editTime.value = truck.time;
     el.editCompletedTime.value = truck.completedTime || '';
-    el.editCubes.value = truck.cubes || '';
+    el.editBodyNumber.value = truck.bodyNumber || '';
     el.editSlump.value = truck.slump || '';
     el.editRemark.value = truck.remark || '';
     if (el.editSpec) el.editSpec.value = truck.spec || '';
@@ -1180,7 +1184,7 @@
       truck.mixTime = el.editMixTime.value;
       truck.time = time;
       truck.completedTime = completedTime ? completedTime : null;
-      truck.cubes = parseInt(el.editCubes.value) || 0;
+      truck.bodyNumber = el.editBodyNumber.value.trim();
       truck.slump = el.editSlump.value.trim();
       truck.remark = el.editRemark.value.trim();
       if (el.editSpec) truck.spec = el.editSpec.value.trim();
@@ -1249,8 +1253,7 @@
     const endTime = lastTruck.completedTime || lastTruck.time;
     const totalDuration = timeDiffMinutes(startTime, endTime);
 
-    const cubeTrucks = trucks.filter(t => t.cubes > 0);
-    const totalCubes = cubeTrucks.reduce((sum, t) => sum + t.cubes, 0);
+    const bodyNumberTrucks = trucks.filter(t => t.bodyNumber);
 
     let html = `
       <div class="report-section">
@@ -1273,13 +1276,12 @@
       </div>
 
       <div class="report-section">
-        <div class="report-title">磚仔記錄</div>
-        <div class="report-row"><span class="report-label">總共做咗:</span> <span class="report-val" style="color:var(--blue)">${totalCubes} 粒</span></div>
-        ${cubeTrucks.length > 0 ? `
-          <ul class="report-list">
-            ${cubeTrucks.map(t => `<li>車牌: ${t.plate || '無'} (${t.cubes} 粒)</li>`).join('')}
+        <div class="report-title">車身編號</div>
+        ${bodyNumberTrucks.length > 0 ? `
+          <ul style="margin: 4px 0 0 18px; font-size: 0.85rem; color: var(--text-dim);">
+            ${bodyNumberTrucks.map(t => `<li>車牌: ${escapeHtml(t.plate || '無')}（車身編號: ${escapeHtml(t.bodyNumber)}）</li>`).join('')}
           </ul>
-        ` : '<div class="report-row" style="font-size:0.85rem; color:var(--text-dim);">未有做磚仔記錄</div>'}
+        ` : '<div class="report-row" style="font-size:0.85rem; color:var(--text-dim);">未有車身編號記錄</div>'}
       </div>
 
       <div class="report-section">
@@ -1310,7 +1312,7 @@
               ${t.cumulativeVolume != null ? `累計: ${Number(t.cumulativeVolume).toFixed(1)} m³ | ` : ''}
               ${t.deliveryNote ? `單號: ${escapeHtml(t.deliveryNote)} | ` : ''}
               ${t.slump ? `Slump: ${escapeHtml(t.slump)} | ` : ''} 
-              ${t.cubes > 0 ? `🧱 磚仔: ${t.cubes}粒 | ` : ''}
+              ${t.bodyNumber ? `車身編號: ${escapeHtml(t.bodyNumber)} | ` : ''}
             </div>
             ${t.remark ? `<div style="color:var(--warning); margin-top: 2px;">📝 ${escapeHtml(t.remark)}</div>` : ''}
           </div>
@@ -1331,11 +1333,11 @@
     }
 
     let csvContent = "\uFEFF"; 
-    csvContent += "日期,槽名稱,規格,車次,車牌,立方數 (m³),加英泥時間,到達時間,完成時間,用時(分鐘),磚仔(粒),Slump,備註,送貨單編號,累計送貨量 (m³),產品編號,每車規格\n";
+    csvContent += "日期,槽名稱,規格,車次,車牌,立方數 (m³),加英泥時間,到達時間,完成時間,用時(分鐘),車身編號,Slump,備註,送貨單編號,累計送貨量 (m³),產品編號,每車規格\n";
 
     slot.trucks.forEach((t, idx) => {
       const duration = t.completedTime ? timeDiffMinutes(t.time, t.completedTime) : '';
-      csvContent += [currentDate, slot.name, slot.spec || '', idx + 1, t.plate || '', t.volume, t.mixTime || '', t.time, t.completedTime || '', duration, t.cubes || 0, t.slump || '', t.remark || '', t.deliveryNote || '', t.cumulativeVolume == null ? '' : t.cumulativeVolume, t.productCode || '', t.spec || ''].map(csvCell).join(',') + "\n";
+      csvContent += [currentDate, slot.name, slot.spec || '', idx + 1, t.plate || '', t.volume, t.mixTime || '', t.time, t.completedTime || '', duration, t.bodyNumber || '', t.slump || '', t.remark || '', t.deliveryNote || '', t.cumulativeVolume == null ? '' : t.cumulativeVolume, t.productCode || '', t.spec || ''].map(csvCell).join(',') + "\n";
     });
 
     csvContent += `\n總計,${slot.trucks.reduce((sum, t) => sum + t.volume, 0).toFixed(1)},\n`;
@@ -1478,6 +1480,11 @@
   }, 60000);
 
   // ---------- Init ----------
+  const versionEl = document.getElementById('app-version');
+  if (versionEl) versionEl.textContent = APP_VERSION;
+  const versionFooterEl = document.getElementById('app-version-footer');
+  if (versionFooterEl) versionFooterEl.textContent = APP_VERSION;
+  document.title = `落石矢進度 ${APP_VERSION}`;
   el.truckTime.value = nowTimeString();
   render();
 

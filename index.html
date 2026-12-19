@@ -17,7 +17,7 @@
     <!-- Header -->
     <header class="header">
       <div class="header-top">
-        <h1>落石矢進度</h1>
+        <h1>落石矢進度 <span class="app-version" id="app-version">v1</span></h1>
         <div class="header-actions">
           <button id="btn-report" class="icon-btn" title="生成報表">📋</button>
           <button id="btn-export-csv" class="icon-btn" title="匯出 Excel (CSV)">📊</button>
@@ -130,11 +130,11 @@
         </div>
       </div>
 
-      <!-- 第三行：做磚仔、Slump Test -->
+      <!-- 第三行：車身編號、Slump Test -->
       <div class="form-row">
         <div class="form-group">
-          <label for="truck-cubes">做磚仔 (粒)</label>
-          <input type="number" id="truck-cubes" inputmode="numeric" step="1" min="0" placeholder="0" />
+          <label for="truck-body-number">車身編號</label>
+          <input type="text" id="truck-body-number" placeholder="例如 762" />
         </div>
         <div class="form-group">
           <label for="truck-slump">Slump Test</label>
@@ -165,6 +165,8 @@
       </div>
     </section>
   </div>
+
+  <footer class="app-footer">落石矢進度 <span id="app-version-footer">v1</span></footer>
 
   <!-- Settings Modal -->
   <div id="settings-modal" class="modal hidden">
@@ -241,8 +243,8 @@
         </div>
         <div class="form-row">
           <div class="form-group">
-            <label for="edit-cubes">做磚仔 (粒)</label>
-            <input type="number" id="edit-cubes" inputmode="numeric" step="1" min="0" />
+            <label for="edit-body-number">車身編號</label>
+            <input type="text" id="edit-body-number" placeholder="例如 762" />
           </div>
           <div class="form-group">
             <label for="edit-slump">Slump Test</label>

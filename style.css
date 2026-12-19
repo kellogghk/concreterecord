@@ -253,3 +253,8 @@ html, body {
 .camera-ctrl-btn { flex: 1; min-width: 70px; background: var(--surface2); color: var(--text); border: 1px solid var(--border); padding: 11px 6px; border-radius: 10px; font-size: 0.9rem; font-weight: 600; cursor: pointer; }
 .camera-ctrl-btn.active { background: var(--primary); border-color: var(--primary); color: #fff; }
 .zoom-label { min-width: 44px; text-align: center; font-weight: 700; color: var(--text-dim); }
+
+
+/* App version */
+.app-version { font-size: 0.8rem; font-weight: 700; color: var(--primary); background: rgba(76, 175, 80, 0.15); border: 1px solid rgba(76, 175, 80, 0.4); padding: 2px 8px; border-radius: 999px; vertical-align: middle; }
+.app-footer { text-align: center; color: var(--text-dim); font-size: 0.78rem; padding: 18px 0 28px; }
