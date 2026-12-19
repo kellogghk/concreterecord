@@ -2,7 +2,7 @@
   'use strict';
 
   // App 版本：每次出新版，呢度同 sw.js 嘅 CACHE_NAME 一齊改（v1、v2、v3…）
-  const APP_VERSION = 'v1';
+  const APP_VERSION = 'v2';
 
   // ---------- State ----------
   let currentDate = formatDate(new Date());
@@ -102,13 +102,6 @@
     btnCameraPhoto: document.getElementById('btn-camera-photo'),
     qrVideo: document.getElementById('qr-video'),
     cameraStatus: document.getElementById('camera-status'),
-    cameraWrap: document.getElementById('camera-wrap'),
-    focusRing: document.getElementById('focus-ring'),
-    btnMacro: document.getElementById('btn-macro'),
-    btnZoomIn: document.getElementById('btn-zoom-in'),
-    btnZoomOut: document.getElementById('btn-zoom-out'),
-    zoomLabel: document.getElementById('zoom-label'),
-    btnTorch: document.getElementById('btn-torch'),
 
     // Toast
     toast: document.getElementById('toast'),
@@ -765,9 +758,6 @@
   let qrTrack = null;
   let qrScanTimer = null;
   let qrScanning = false;
-  let qrMacro = false;
-  let qrTorch = false;
-  let qrZoom = 1; // 軟件放大倍數（同時會試硬件 zoom）
   let qrStrongBusy = false;
 
   function cameraCapabilities() {
@@ -788,94 +778,6 @@
     }
   }
 
-  function updateZoomUi() {
-    if (el.zoomLabel) el.zoomLabel.textContent = qrZoom.toFixed(1) + '×';
-    if (el.qrVideo) el.qrVideo.style.transform = qrZoom > 1 ? `scale(${qrZoom})` : '';
-    if (el.btnMacro) el.btnMacro.classList.toggle('active', qrMacro);
-    if (el.btnTorch) el.btnTorch.classList.toggle('active', qrTorch);
-  }
-
-  async function setQrZoom(zoom) {
-    qrZoom = Math.min(3, Math.max(1, Math.round(zoom * 2) / 2));
-    const caps = cameraCapabilities();
-    if (caps.zoom && typeof caps.zoom.max === 'number') {
-      const hwZoom = Math.min(caps.zoom.max, Math.max(caps.zoom.min || 1, qrZoom));
-      await applyCameraConstraints({ zoom: hwZoom });
-    }
-    updateZoomUi();
-  }
-
-  async function tapToFocus(event) {
-    if (!qrScanning || !el.cameraWrap) return;
-    const rect = el.cameraWrap.getBoundingClientRect();
-    const clientX = event.clientX != null ? event.clientX : (event.touches && event.touches[0] ? event.touches[0].clientX : rect.left + rect.width / 2);
-    const clientY = event.clientY != null ? event.clientY : (event.touches && event.touches[0] ? event.touches[0].clientY : rect.top + rect.height / 2);
-    const x = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
-    const y = Math.min(1, Math.max(0, (clientY - rect.top) / rect.height));
-    if (el.focusRing) {
-      el.focusRing.style.left = (x * 100) + '%';
-      el.focusRing.style.top = (y * 100) + '%';
-      el.focusRing.classList.remove('show');
-      void el.focusRing.offsetWidth; // 重新觸發動畫
-      el.focusRing.classList.add('show');
-    }
-    const caps = cameraCapabilities();
-    let applied = false;
-    if (caps.pointsOfInterest) {
-      applied = await applyCameraConstraints({ pointsOfInterest: [{ x, y }], focusMode: 'single-shot' });
-      if (!applied) applied = await applyCameraConstraints({ pointsOfInterest: [{ x, y }] });
-    }
-    if (!applied && Array.isArray(caps.focusMode) && caps.focusMode.includes('single-shot')) {
-      applied = await applyCameraConstraints({ focusMode: 'single-shot' });
-    }
-    if (!applied && Array.isArray(caps.focusMode) && caps.focusMode.includes('continuous')) {
-      // 切換一次對焦模式，迫鏡頭重新對焦
-      await applyCameraConstraints({ focusMode: 'manual' });
-      applied = await applyCameraConstraints({ focusMode: 'continuous' });
-    }
-    if (el.cameraStatus) {
-      el.cameraStatus.textContent = applied
-        ? '已喺你撳嘅位置重新對焦，將 QR Code 放喺框入面。'
-        : '呢部機嘅瀏覽器唔開放手動對焦俾網頁，已幫你放大中央畫面輔助掃描；可以將手機拎遠少少再慢慢移近，或者開微距模式。';
-      if (!applied && qrZoom < 1.5) await setQrZoom(1.5);
-    }
-  }
-
-  async function toggleMacro() {
-    qrMacro = !qrMacro;
-    const caps = cameraCapabilities();
-    let hwApplied = false;
-    if (qrMacro) {
-      // 硬件微距：手動對焦到最近距離（如果瀏覽器支援）
-      if (caps.focusDistance && typeof caps.focusDistance.min === 'number') {
-        hwApplied = await applyCameraConstraints({ focusMode: 'manual', focusDistance: caps.focusDistance.min });
-      }
-      await setQrZoom(Math.max(qrZoom, 2));
-      if (el.cameraStatus) {
-        el.cameraStatus.textContent = hwApplied
-          ? '微距模式已開（硬件近距離對焦 + 放大）。將 QR Code 放喺畫面中央，慢慢移近。'
-          : '微距模式已開（放大中央畫面掃描）。呢部機嘅瀏覽器唔開放硬件微距俾網頁，請將手機拎遠少少，令 QR Code 喺框入面夠大又對到焦。';
-      }
-    } else {
-      if (Array.isArray(caps.focusMode) && caps.focusMode.includes('continuous')) {
-        await applyCameraConstraints({ focusMode: 'continuous' });
-      }
-      await setQrZoom(1);
-      if (el.cameraStatus) el.cameraStatus.textContent = '微距模式已關，回復自動對焦。將 QR Code 放喺框入面。';
-    }
-    updateZoomUi();
-  }
-
-  async function toggleTorch() {
-    qrTorch = !qrTorch;
-    const ok = await applyCameraConstraints({ torch: qrTorch });
-    if (!ok) {
-      qrTorch = false;
-      if (el.cameraStatus) el.cameraStatus.textContent = '呢部機嘅瀏覽器唔支援喺網頁開電筒。';
-    }
-    updateZoomUi();
-  }
-
   function stopCameraScan() {
     qrScanning = false;
     if (qrScanTimer) clearTimeout(qrScanTimer);
@@ -885,10 +787,6 @@
       qrStream = null;
     }
     qrTrack = null;
-    qrMacro = false;
-    qrTorch = false;
-    qrZoom = 1;
-    updateZoomUi();
     if (el.qrVideo) el.qrVideo.srcObject = null;
     if (el.cameraModal) el.cameraModal.classList.add('hidden');
   }
@@ -920,12 +818,7 @@
       if (Array.isArray(caps.focusMode) && caps.focusMode.includes('continuous')) {
         await applyCameraConstraints({ focusMode: 'continuous' });
       }
-      if (el.btnTorch) el.btnTorch.style.display = caps.torch ? '' : 'none';
-      qrMacro = false;
-      qrTorch = false;
-      qrZoom = 1;
-      updateZoomUi();
-      el.cameraStatus.textContent = '將 QR Code 放喺框入面，讀到會自動加入記錄。對唔到焦可以撳一下畫面對焦，或者開微距模式。';
+      el.cameraStatus.textContent = '將 QR Code 放喺框入面，讀到會自動加入記錄。';
       qrScanning = true;
       const canvas = document.createElement('canvas');
       const ctx = canvas.getContext('2d', { willReadFrequently: true });
@@ -937,17 +830,10 @@
             frameCount += 1;
             const vw = el.qrVideo.videoWidth;
             const vh = el.qrVideo.videoHeight;
-            // 微距/放大時主要掃中央裁切並放大解碼；同時隔幾格掃一次全畫面
-            const useCenterCrop = qrZoom > 1 && frameCount % 4 !== 0;
-            const cropRatio = useCenterCrop ? 1 / qrZoom : 1;
-            const cropW = Math.round(vw * cropRatio);
-            const cropH = Math.round(vh * cropRatio);
-            const sx = Math.round((vw - cropW) / 2);
-            const sy = Math.round((vh - cropH) / 2);
-            const scale = Math.min(1.5, 1280 / cropW);
-            canvas.width = Math.max(1, Math.round(cropW * scale));
-            canvas.height = Math.max(1, Math.round(cropH * scale));
-            ctx.drawImage(el.qrVideo, sx, sy, cropW, cropH, 0, 0, canvas.width, canvas.height);
+            const scale = Math.min(1, 1280 / vw);
+            canvas.width = Math.max(1, Math.round(vw * scale));
+            canvas.height = Math.max(1, Math.round(vh * scale));
+            ctx.drawImage(el.qrVideo, 0, 0, canvas.width, canvas.height);
             const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
             const code = jsQR(imageData.data, imageData.width, imageData.height, { inversionAttempts: 'attemptBoth' });
             if (code && code.data) {
@@ -1132,7 +1018,7 @@
         if (text) { handleQrText(text); return; }
       }
 
-      alert('相片入面讀唔到 QR Code，已經自動放大分區搜尋過。\n\n試下影近啲、避開反光，或者用鏡頭掃描開微距模式。');
+      alert('相片入面讀唔到 QR Code，已經自動放大分區搜尋過。\n\n試下影近啲、避開反光，或者改用鏡頭掃描。');
     } catch (e) {
       alert('讀取相片失敗，請再試一次，或者改用鏡頭掃描。');
     } finally {
@@ -1461,11 +1347,6 @@
   if (el.qrPhotoInput) el.qrPhotoInput.addEventListener('change', (e) => handleQrPhoto(e.target.files[0]));
   if (el.btnCloseCamera) el.btnCloseCamera.addEventListener('click', stopCameraScan);
   if (el.btnCameraPhoto) el.btnCameraPhoto.addEventListener('click', () => { stopCameraScan(); el.qrPhotoInput.click(); });
-  if (el.cameraWrap) el.cameraWrap.addEventListener('click', tapToFocus);
-  if (el.btnMacro) el.btnMacro.addEventListener('click', toggleMacro);
-  if (el.btnZoomIn) el.btnZoomIn.addEventListener('click', () => setQrZoom(qrZoom + 0.5));
-  if (el.btnZoomOut) el.btnZoomOut.addEventListener('click', () => setQrZoom(qrZoom - 0.5));
-  if (el.btnTorch) el.btnTorch.addEventListener('click', toggleTorch);
 
   setInterval(() => {
     try {
