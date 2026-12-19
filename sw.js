@@ -1,4 +1,4 @@
-const CACHE_NAME = 'concrete-pwa-v2'; // 同 app.js 嘅 APP_VERSION 一致
+const CACHE_NAME = 'concrete-pwa-v3'; // 同 app.js 嘅 APP_VERSION 一致
 const ASSETS = [
   './',
   './index.html',

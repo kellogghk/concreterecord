@@ -2,7 +2,7 @@
   'use strict';
 
   // App 版本：每次出新版，呢度同 sw.js 嘅 CACHE_NAME 一齊改（v1、v2、v3…）
-  const APP_VERSION = 'v2';
+  const APP_VERSION = 'v3';
 
   // ---------- State ----------
   let currentDate = formatDate(new Date());
@@ -818,11 +818,26 @@
       if (Array.isArray(caps.focusMode) && caps.focusMode.includes('continuous')) {
         await applyCameraConstraints({ focusMode: 'continuous' });
       }
-      el.cameraStatus.textContent = '將 QR Code 放喺框入面，讀到會自動加入記錄。';
+      el.cameraStatus.textContent = '將 QR Code 放喺框中央，盡量填滿個框，讀到會自動加入記錄。';
       qrScanning = true;
+      prepareZxing(); // 預先載入強力解碼器，唔使等第一次掃先載
       const canvas = document.createElement('canvas');
       const ctx = canvas.getContext('2d', { willReadFrequently: true });
       let frameCount = 0;
+      let darkHintShown = false;
+      // 原生 BarcodeDetector（支援嘅裝置用硬件加速，最快）
+      let nativeDetector = null;
+      try {
+        if ('BarcodeDetector' in window) nativeDetector = new window.BarcodeDetector({ formats: ['qr_code'] });
+      } catch (e) { nativeDetector = null; }
+
+      const finishScan = (text) => {
+        if (!text || !qrScanning) return false;
+        stopCameraScan();
+        handleQrText(text);
+        return true;
+      };
+
       const scanFrame = () => {
         if (!qrScanning) return;
         try {
@@ -830,31 +845,66 @@
             frameCount += 1;
             const vw = el.qrVideo.videoWidth;
             const vh = el.qrVideo.videoHeight;
-            const scale = Math.min(1, 1280 / vw);
-            canvas.width = Math.max(1, Math.round(vw * scale));
-            canvas.height = Math.max(1, Math.round(vh * scale));
-            ctx.drawImage(el.qrVideo, 0, 0, canvas.width, canvas.height);
-            const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
-            const code = jsQR(imageData.data, imageData.width, imageData.height, { inversionAttempts: 'attemptBoth' });
-            if (code && code.data) {
-              stopCameraScan();
-              handleQrText(code.data);
-              return;
+
+            // 原生解碼（如果有）：直接掃影片，唔經 canvas
+            if (nativeDetector && frameCount % 3 === 0) {
+              nativeDetector.detect(el.qrVideo).then(codes => {
+                if (codes && codes.length && codes[0].rawValue) finishScan(codes[0].rawValue);
+              }).catch(() => { nativeDetector = null; });
             }
-            // jsQR 讀唔到嗰陣，隔幾格用強力解碼器試一次（反光/低對比用）
-            if (frameCount % 6 === 0 && !qrStrongBusy) {
+
+            // 輪流用唔同掃法，兼顧大 QR、細 QR 同唔夠光：
+            // 0 全畫面、1 中央放大、2 中央再放大、3 全畫面加強對比
+            const mode = frameCount % 4;
+            let sx = 0, sy = 0, cropW = vw, cropH = vh, targetW = 1600;
+            if (mode === 1) {
+              cropW = Math.round(vw * 0.6); cropH = Math.round(vh * 0.6);
+              sx = Math.round((vw - cropW) / 2); sy = Math.round((vh - cropH) / 2);
+              targetW = 1000;
+            } else if (mode === 2) {
+              cropW = Math.round(vw * 0.38); cropH = Math.round(vh * 0.38);
+              sx = Math.round((vw - cropW) / 2); sy = Math.round((vh - cropH) / 2);
+              targetW = 1000;
+            }
+            const scale = targetW / cropW;
+            canvas.width = Math.max(1, Math.round(cropW * scale));
+            canvas.height = Math.max(1, Math.round(cropH * scale));
+            ctx.drawImage(el.qrVideo, sx, sy, cropW, cropH, 0, 0, canvas.width, canvas.height);
+            if (mode === 3) enhanceCanvasContrast(canvas);
+            const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+
+            const code = jsQR(imageData.data, imageData.width, imageData.height, { inversionAttempts: 'attemptBoth' });
+            if (code && code.data && finishScan(code.data)) return;
+
+            // 強力解碼器每格都試（忙緊就跳過，唔排隊），反光/低對比/細 QR 靠佢
+            if (!qrStrongBusy) {
               qrStrongBusy = true;
               decodeQrWithZxing(imageData).then(strongText => {
                 qrStrongBusy = false;
-                if (strongText && qrScanning) {
-                  stopCameraScan();
-                  handleQrText(strongText);
-                }
+                if (strongText) finishScan(strongText);
               }).catch(() => { qrStrongBusy = false; });
+            }
+
+            // 太暗提示（大約每秒檢查一次）
+            if (frameCount % 20 === 0) {
+              let sum = 0, count = 0;
+              const d = imageData.data;
+              for (let i = 0; i < d.length; i += 40) {
+                sum += 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+                count += 1;
+              }
+              const avgLight = count ? sum / count : 255;
+              if (avgLight < 55 && !darkHintShown) {
+                darkHintShown = true;
+                el.cameraStatus.textContent = '畫面偏暗，試下俾多啲光，或者將 QR Code 移近少少、填滿個框。';
+              } else if (avgLight >= 75 && darkHintShown) {
+                darkHintShown = false;
+                el.cameraStatus.textContent = '將 QR Code 放喺框中央，盡量填滿個框，讀到會自動加入記錄。';
+              }
             }
           }
         } catch (e) { /* 繼續下一格 */ }
-        qrScanTimer = setTimeout(scanFrame, 100);
+        qrScanTimer = setTimeout(scanFrame, 50);
       };
       scanFrame();
     } catch (e) {
@@ -1366,6 +1416,15 @@
   const versionFooterEl = document.getElementById('app-version-footer');
   if (versionFooterEl) versionFooterEl.textContent = APP_VERSION;
   document.title = `落石矢進度 ${APP_VERSION}`;
+  // 背景預熱強力解碼器，開相機/揀相嗰陣唔使等載入
+  setTimeout(() => {
+    try {
+      if (prepareZxing() && window.ZXingWASM && window.ZXingWASM.readBarcodes) {
+        const blank = new ImageData(16, 16);
+        window.ZXingWASM.readBarcodes(blank, { formats: ['QRCode'] }).catch(() => {});
+      }
+    } catch (e) { /* ignore */ }
+  }, 800);
   el.truckTime.value = nowTimeString();
   render();
 
