@@ -1,4 +1,4 @@
-const CACHE_NAME = 'concrete-pwa-v8-qr';
+const CACHE_NAME = 'concrete-pwa-v9-spec-eta';
 const ASSETS = [
   './',
   './index.html',

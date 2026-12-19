@@ -24,6 +24,9 @@
     etaBanner: document.getElementById('eta-banner'),
     etaDuration: document.getElementById('eta-duration'),
     etaFinishTime: document.getElementById('eta-finish-time'),
+    etaDetail: document.getElementById('eta-detail'),
+    specBreakdown: document.getElementById('spec-breakdown'),
+    specBreakdownList: document.getElementById('spec-breakdown-list'),
 
     // Inputs
     truckPlate: document.getElementById('truck-plate'),
@@ -33,6 +36,7 @@
     truckCubes: document.getElementById('truck-cubes'),
     truckSlump: document.getElementById('truck-slump'),
     truckRemark: document.getElementById('truck-remark'),
+    truckSpec: document.getElementById('truck-spec'),
     
     btnAdd: document.getElementById('btn-add-truck'),
     truckList: document.getElementById('truck-list'),
@@ -65,6 +69,7 @@
     editCubes: document.getElementById('edit-cubes'),
     editSlump: document.getElementById('edit-slump'),
     editRemark: document.getElementById('edit-remark'),
+    editSpec: document.getElementById('edit-spec'),
     btnSaveEdit: document.getElementById('btn-save-edit'),
 
     // Report Modal
@@ -207,6 +212,18 @@
     day.slots.forEach(slot => {
       if (!slot.trucks) slot.trucks = [];
       slot.trucks.forEach(t => {
+        if (t.spec === undefined) {
+          let recoveredSpec = '';
+          let recoveredCumulative = null;
+          if (t.qrRaw) {
+            const qrLines = String(t.qrRaw).replace(/\r/g, '').split('\n').map(line => line.trim());
+            recoveredSpec = qrLines[11] || '';
+            const cum = parseFloat(qrLines[7]);
+            if (!isNaN(cum)) recoveredCumulative = cum;
+          }
+          t.spec = recoveredSpec || slot.spec || '';
+          if (t.cumulativeVolume === undefined && recoveredCumulative !== null) t.cumulativeVolume = recoveredCumulative;
+        }
         if (t.plate === undefined) t.plate = '';
         if (t.mixTime === undefined) t.mixTime = '';
         if (t.completedTime === undefined) t.completedTime = null;
@@ -249,6 +266,102 @@
     return day.slots.find(s => s.id === day.currentSlotId);
   }
 
+
+  function normalizeSpec(spec) {
+    return String(spec || '').trim().replace(/\s+/g, ' ');
+  }
+
+  function groupTrucksBySpec(trucks) {
+    const groups = [];
+    const byKey = new Map();
+    (trucks || []).forEach(t => {
+      const spec = normalizeSpec(t.spec) || '未註明規格';
+      const key = spec.toUpperCase();
+      if (!byKey.has(key)) {
+        const group = { spec, volume: 0, count: 0 };
+        byKey.set(key, group);
+        groups.push(group);
+      }
+      const group = byKey.get(key);
+      group.volume += Number(t.volume) || 0;
+      group.count += 1;
+    });
+    return groups;
+  }
+  window.__groupTrucksBySpec = groupTrucksBySpec;
+
+  function dateTimeMs(dateStr, timeStr) {
+    if (!dateStr || !timeStr) return null;
+    const [y, m, d] = dateStr.split('-').map(Number);
+    const [hh, mm] = timeStr.split(':').map(Number);
+    if ([y, m, d, hh, mm].some(isNaN)) return null;
+    return new Date(y, m - 1, d, hh, mm).getTime();
+  }
+
+  function formatClock(ms) {
+    const d = new Date(ms);
+    return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  }
+
+  // 用最近 1 小時完成車輛「入場至離開」時間估算
+  function computeEtaEstimate(slot, remainingVol, neededTrucks, referenceMs, dateStr) {
+    const trucks = (slot && slot.trucks) || [];
+    const completed = trucks
+      .filter(t => t.completedTime && t.time)
+      .map(t => {
+        const arrivalMs = dateTimeMs(dateStr, t.time);
+        let completedMs = dateTimeMs(dateStr, t.completedTime);
+        if (arrivalMs !== null && completedMs !== null && completedMs < arrivalMs) completedMs += 24 * 60 * 60 * 1000;
+        return { truck: t, arrivalMs, completedMs, durationMins: (completedMs - arrivalMs) / 60000 };
+      })
+      .filter(x => x.arrivalMs !== null && x.completedMs !== null && x.durationMins > 0 && x.durationMins <= 12 * 60)
+      .sort((a, b) => a.completedMs - b.completedMs);
+
+    const incomplete = trucks.filter(t => !t.completedTime && t.time);
+    if (completed.length === 0) {
+      return { ok: false, reason: 'no-completed', sampleCount: 0, incompleteCount: incomplete.length };
+    }
+
+    let anchorMs = referenceMs;
+    let recent = completed.filter(x => x.completedMs > anchorMs - 60 * 60000 && x.completedMs <= anchorMs + 5 * 60000);
+    let windowLabel = '最近1小時';
+    if (recent.length === 0) {
+      // 唔係即時睇緊（例如翻查舊日期），用最後完成時間向前 1 小時
+      anchorMs = completed[completed.length - 1].completedMs;
+      recent = completed.filter(x => x.completedMs > anchorMs - 60 * 60000 && x.completedMs <= anchorMs);
+      windowLabel = '最後完成前1小時';
+    }
+    if (recent.length === 0) recent = [completed[completed.length - 1]];
+
+    const avgMins = recent.reduce((sum, x) => sum + x.durationMins, 0) / recent.length;
+
+    // 已經入場、未完成嘅車，仲要幾耐先離開（用平均時間扣已等時間）
+    let currentRemainingMins = 0;
+    incomplete.forEach(t => {
+      const arrivalMs = dateTimeMs(dateStr, t.time);
+      if (arrivalMs === null) return;
+      const elapsedMins = Math.max(0, (referenceMs - arrivalMs) / 60000);
+      // 如果入場時間係未來（翻查舊資料），唔好亂計
+      if (elapsedMins > 12 * 60) return;
+      currentRemainingMins = Math.max(currentRemainingMins, Math.max(0, avgMins - elapsedMins));
+    });
+
+    const durationMins = currentRemainingMins + avgMins * Math.max(0, neededTrucks || 0);
+    const finishMs = Math.max(referenceMs, anchorMs) + durationMins * 60000;
+    return {
+      ok: true,
+      durationMins,
+      finishMs,
+      finishTime: formatClock(finishMs),
+      sampleCount: recent.length,
+      avgMins,
+      currentRemainingMins,
+      incompleteCount: incomplete.length,
+      windowLabel
+    };
+  }
+  window.__computeEtaEstimate = computeEtaEstimate;
+
   // ---------- Render ----------
   function render() {
     const day = getDayData(currentDate);
@@ -272,7 +385,13 @@
 
     el.slotNameDisplay.textContent = slot.name;
     el.displayTarget.textContent = slot.target != null ? slot.target + ' m³' : '未設定';
-    el.displaySpec.textContent = slot.spec ? slot.spec : '未設定';
+    const specGroups = groupTrucksBySpec(slot.trucks);
+    const specsInSlot = specGroups.map(g => g.spec).filter(spec => spec !== '未註明規格');
+    el.displaySpec.textContent = specsInSlot.length > 0 ? specsInSlot.join('、') : (slot.spec ? slot.spec : '未設定');
+    if (el.truckSpec && !el.truckSpec.value) {
+      const lastTruck = slot.trucks[slot.trucks.length - 1];
+      el.truckSpec.value = (lastTruck && lastTruck.spec) || slot.spec || '';
+    }
 
     const arrived = slot.trucks.reduce((sum, t) => sum + t.volume, 0);
     const target = slot.target != null ? slot.target : 0;
@@ -296,6 +415,20 @@
     if (target > 0) pct = Math.min(100, (arrived / target) * 100);
     el.progressFill.style.width = pct + '%';
     el.progressText.textContent = pct.toFixed(0) + '%';
+
+    if (el.specBreakdown && el.specBreakdownList) {
+      if (slot.trucks.length === 0) {
+        el.specBreakdown.style.display = 'none';
+        el.specBreakdownList.innerHTML = '';
+      } else {
+        el.specBreakdown.style.display = 'block';
+        el.specBreakdownList.innerHTML = specGroups.map(g => `
+          <div class="spec-row">
+            <span class="spec-name">${escapeHtml(g.spec)}</span>
+            <span class="spec-amount">${g.volume.toFixed(1)} m³ <small>(${g.count} 架)</small></span>
+          </div>`).join('');
+      }
+    }
 
     updateETA(slot, remaining, neededTrucks);
 
@@ -329,7 +462,8 @@
                 ${isDone ? `<span style="color:var(--primary)">完成: ${t.completedTime} (用咗 ${durationMins} 分鐘)</span>` : ''}
               </div>
               <div class="truck-tags">
-                ${t.deliveryNote ? `<span class="tag tag-qr">單號: ${escapeHtml(t.deliveryNote)}</span>` : ''}
+                ${t.spec ? `<span class="tag tag-spec">${escapeHtml(t.spec)}</span>` : ''}
+                ${t.cumulativeVolume != null ? `<span class="tag tag-cumulative">累計: ${Number(t.cumulativeVolume).toFixed(1)} m³</span>` : ''}
                 ${t.slump ? `<span class="tag tag-blue">Slump: ${escapeHtml(t.slump)}</span>` : ''}
                 ${t.cubes > 0 ? `<span class="tag tag-orange">🧱 磚仔: ${t.cubes} 粒</span>` : ''}
               </div>
@@ -356,28 +490,29 @@
   }
 
   function updateETA(slot, remainingVol, neededTrucks) {
-    if (remainingVol <= 0 || neededTrucks <= 0) {
+    const incompleteCount = slot.trucks.filter(t => !t.completedTime).length;
+    if (remainingVol <= 0 && neededTrucks <= 0 && incompleteCount === 0) {
       el.etaBanner.style.display = 'none';
       return;
     }
-
-    const completedTrucks = slot.trucks.filter(t => t.completedTime);
-    if (completedTrucks.length === 0) {
-      el.etaBanner.style.display = 'flex';
+    const todayStr = formatDate(new Date());
+    const referenceMs = currentDate === todayStr
+      ? Date.now()
+      : Math.max(...slot.trucks.map(t => dateTimeMs(currentDate, t.completedTime || t.time) || 0), dateTimeMs(currentDate, '00:00') || 0);
+    const estimate = computeEtaEstimate(slot, remainingVol, neededTrucks, referenceMs, currentDate);
+    el.etaBanner.style.display = 'flex';
+    if (!estimate.ok) {
       el.etaDuration.textContent = '未有足夠數據';
       el.etaFinishTime.textContent = '--:--';
+      if (el.etaDetail) el.etaDetail.textContent = '要有一架車標記完成，先可以用最近1小時入場至離開時間估算。';
       return;
     }
-
-    const totalMins = completedTrucks.reduce((sum, t) => sum + timeDiffMinutes(t.time, t.completedTime), 0);
-    const avgMinsPerTruck = totalMins / completedTrucks.length;
-    const totalRemainingMins = avgMinsPerTruck * neededTrucks;
-    const lastCompletedTime = completedTrucks[completedTrucks.length - 1].completedTime;
-    const expectedFinish = addMinutesToTime(lastCompletedTime, totalRemainingMins);
-
-    el.etaBanner.style.display = 'flex';
-    el.etaDuration.textContent = formatDuration(totalRemainingMins);
-    el.etaFinishTime.textContent = expectedFinish;
+    el.etaDuration.textContent = formatDuration(estimate.durationMins);
+    el.etaFinishTime.textContent = estimate.finishTime;
+    if (el.etaDetail) {
+      el.etaDetail.textContent = `根據${estimate.windowLabel} ${estimate.sampleCount} 架完成車，平均每車入場至離開 ${Math.round(estimate.avgMins)} 分鐘估算` +
+        (estimate.incompleteCount > 0 ? `，包括而家未完成嘅 ${estimate.incompleteCount} 架` : '') + '。';
+    }
   }
 
   // ---------- Actions ----------
@@ -388,6 +523,7 @@
     const cubes = parseInt(el.truckCubes.value) || 0;
     const slump = el.truckSlump.value.trim();
     const remark = el.truckRemark.value.trim();
+    const spec = el.truckSpec ? el.truckSpec.value.trim() : '';
     const time = el.truckTime.value || nowTimeString();
 
     if (!volStr || isNaN(volStr) || parseFloat(volStr) <= 0) {
@@ -408,7 +544,12 @@
       completedTime: null,
       cubes: cubes,
       slump: slump,
-      remark: remark
+      remark: remark,
+      spec: spec,
+      deliveryNote: '',
+      cumulativeVolume: null,
+      productCode: '',
+      source: 'manual'
     });
 
     saveAllData();
@@ -558,10 +699,8 @@
     }
 
     const slot = getCurrentSlot();
-    if (parsed.spec && slot.spec && parsed.spec.replace(/\s+/g, '').toUpperCase() !== slot.spec.replace(/\s+/g, '').toUpperCase()) {
-      const ok = confirm(`QR Code 規格係「${parsed.spec}」，同「${slot.name}」設定嘅「${slot.spec}」唔同。\n\n係咪照加入呢個槽？`);
-      if (!ok) return false;
-    }
+    // 一條槽可以有多款規格，唔再因為規格唔同而阻止加入；
+    // 槽上面顯示邊幾款規格，會跟車次記錄自動計。
     if (parsed.spec && !slot.spec) slot.spec = parsed.spec;
 
     // 如果掃描前已經填咗磚仔 / Slump / 備註，一併帶入呢架車
@@ -579,6 +718,7 @@
       cubes,
       slump,
       remark,
+      spec: parsed.spec || '',
       deliveryNote: parsed.deliveryNote || '',
       cumulativeVolume: parsed.cumulativeVolume,
       productCode: parsed.productCode || '',
@@ -593,6 +733,7 @@
     el.truckCubes.value = '';
     el.truckSlump.value = '';
     el.truckRemark.value = '';
+    if (el.truckSpec) el.truckSpec.value = parsed.spec || '';
     el.truckTime.value = nowTimeString();
     render();
     if (navigator.vibrate) navigator.vibrate(100);
@@ -753,6 +894,7 @@
     el.editCubes.value = truck.cubes || '';
     el.editSlump.value = truck.slump || '';
     el.editRemark.value = truck.remark || '';
+    if (el.editSpec) el.editSpec.value = truck.spec || '';
     el.editModal.classList.remove('hidden');
   }
 
@@ -782,6 +924,7 @@
       truck.cubes = parseInt(el.editCubes.value) || 0;
       truck.slump = el.editSlump.value.trim();
       truck.remark = el.editRemark.value.trim();
+      if (el.editSpec) truck.spec = el.editSpec.value.trim();
       saveAllData();
       render();
       showToast(`✅ 記錄已更新`);
@@ -859,6 +1002,11 @@
       </div>
 
       <div class="report-section">
+        <div class="report-title">按規格已到</div>
+        ${groupTrucksBySpec(trucks).map(g => `<div class="report-row"><span class="report-label">${escapeHtml(g.spec)}:</span> <span class="report-val">${g.volume.toFixed(1)} m³ (${g.count} 架)</span></div>`).join('')}
+      </div>
+
+      <div class="report-section">
         <div class="report-title">時間記錄</div>
         <div class="report-row"><span class="report-label">開槽時間 (第一車):</span> <span class="report-val">${startTime}</span></div>
         <div class="report-row"><span class="report-label">收槽時間 (最後車):</span> <span class="report-val">${endTime}</span></div>
@@ -899,6 +1047,8 @@
               ${mixTimeDisplay}${timeDisplay}${transportDisplay}
             </div>
             <div style="color:var(--text-dim);">
+              ${t.spec ? `規格: ${escapeHtml(t.spec)} | ` : ''}
+              ${t.cumulativeVolume != null ? `累計: ${Number(t.cumulativeVolume).toFixed(1)} m³ | ` : ''}
               ${t.deliveryNote ? `單號: ${escapeHtml(t.deliveryNote)} | ` : ''}
               ${t.slump ? `Slump: ${escapeHtml(t.slump)} | ` : ''} 
               ${t.cubes > 0 ? `🧱 磚仔: ${t.cubes}粒 | ` : ''}
@@ -922,11 +1072,11 @@
     }
 
     let csvContent = "\uFEFF"; 
-    csvContent += "日期,槽名稱,規格,車次,車牌,立方數 (m³),加英泥時間,到達時間,完成時間,用時(分鐘),磚仔(粒),Slump,備註,送貨單編號,累計送貨量 (m³),產品編號\n";
+    csvContent += "日期,槽名稱,規格,車次,車牌,立方數 (m³),加英泥時間,到達時間,完成時間,用時(分鐘),磚仔(粒),Slump,備註,送貨單編號,累計送貨量 (m³),產品編號,每車規格\n";
 
     slot.trucks.forEach((t, idx) => {
       const duration = t.completedTime ? timeDiffMinutes(t.time, t.completedTime) : '';
-      csvContent += [currentDate, slot.name, slot.spec || '', idx + 1, t.plate || '', t.volume, t.mixTime || '', t.time, t.completedTime || '', duration, t.cubes || 0, t.slump || '', t.remark || '', t.deliveryNote || '', t.cumulativeVolume == null ? '' : t.cumulativeVolume, t.productCode || ''].map(csvCell).join(',') + "\n";
+      csvContent += [currentDate, slot.name, slot.spec || '', idx + 1, t.plate || '', t.volume, t.mixTime || '', t.time, t.completedTime || '', duration, t.cubes || 0, t.slump || '', t.remark || '', t.deliveryNote || '', t.cumulativeVolume == null ? '' : t.cumulativeVolume, t.productCode || '', t.spec || ''].map(csvCell).join(',') + "\n";
     });
 
     csvContent += `\n總計,${slot.trucks.reduce((sum, t) => sum + t.volume, 0).toFixed(1)},\n`;
@@ -1050,6 +1200,18 @@
   if (el.qrPhotoInput) el.qrPhotoInput.addEventListener('change', (e) => handleQrPhoto(e.target.files[0]));
   if (el.btnCloseCamera) el.btnCloseCamera.addEventListener('click', stopCameraScan);
   if (el.btnCameraPhoto) el.btnCameraPhoto.addEventListener('click', () => { stopCameraScan(); el.qrPhotoInput.click(); });
+
+  setInterval(() => {
+    try {
+      const slot = getCurrentSlot();
+      const arrived = slot.trucks.reduce((sum, t) => sum + t.volume, 0);
+      const target = slot.target != null ? slot.target : 0;
+      const remaining = Math.max(0, target - arrived);
+      const capacity = slot.capacity != null && slot.capacity > 0 ? slot.capacity : null;
+      const needed = capacity && remaining > 0 ? Math.ceil(remaining / capacity) : 0;
+      updateETA(slot, remaining, needed);
+    } catch (e) { /* ignore */ }
+  }, 60000);
 
   // ---------- Init ----------
   el.truckTime.value = nowTimeString();
