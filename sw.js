@@ -1,10 +1,12 @@
-const CACHE_NAME = 'concrete-pwa-v9-spec-eta';
+const CACHE_NAME = 'concrete-pwa-v11-photozoom';
 const ASSETS = [
   './',
   './index.html',
   './style.css',
   './app.js',
   './jsqr.js',
+  './zxing-reader.js',
+  './zxing_reader.wasm',
   './manifest.json',
   './icon-192.png',
   './icon-512.png'

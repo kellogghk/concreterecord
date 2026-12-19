@@ -301,11 +301,19 @@
         <h2>掃 QR Code</h2>
         <button id="btn-close-camera" class="icon-btn">✕</button>
       </div>
-      <div class="camera-wrap">
+      <div class="camera-wrap" id="camera-wrap">
         <video id="qr-video" playsinline muted></video>
         <div class="camera-frame"></div>
+        <div class="focus-ring" id="focus-ring"></div>
       </div>
-      <p class="hint" id="camera-status">將 QR Code 放喺框入面，讀到會自動加入記錄。</p>
+      <div class="camera-controls">
+        <button id="btn-macro" class="camera-ctrl-btn" type="button">🔍 微距</button>
+        <button id="btn-zoom-out" class="camera-ctrl-btn" type="button">－ 縮細</button>
+        <span class="zoom-label" id="zoom-label">1.0×</span>
+        <button id="btn-zoom-in" class="camera-ctrl-btn" type="button">＋ 放大</button>
+        <button id="btn-torch" class="camera-ctrl-btn" type="button" style="display:none;">🔦 電筒</button>
+      </div>
+      <p class="hint" id="camera-status">將 QR Code 放喺框入面，讀到會自動加入記錄。對唔到焦可以撳一下畫面對焦，或者開微距模式。</p>
       <div class="modal-footer">
         <button id="btn-camera-photo" class="primary-btn" style="background: var(--surface2);">改用相片讀取</button>
       </div>
@@ -316,6 +324,7 @@
   <div id="toast" class="toast">✅ 已成功加入記錄</div>
 
   <script src="jsqr.js"></script>
+  <script src="zxing-reader.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

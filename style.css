@@ -238,3 +238,18 @@ html, body {
 .eta-detail { flex-basis: 100%; font-size: 0.75rem; color: var(--text-dim); }
 .tag-spec { background: rgba(255, 167, 38, 0.18); color: #FFCC80; }
 .tag-cumulative { background: rgba(66, 165, 245, 0.18); color: #90CAF9; }
+
+/* Camera focus / macro / zoom */
+.camera-wrap { cursor: pointer; }
+.camera-wrap video { transition: transform 0.2s ease; }
+.focus-ring { position: absolute; width: 72px; height: 72px; border: 2px solid #FFD54F; border-radius: 50%; transform: translate(-50%, -50%) scale(1.4); opacity: 0; pointer-events: none; }
+.focus-ring.show { animation: focusPulse 0.7s ease forwards; }
+@keyframes focusPulse {
+  0% { opacity: 1; transform: translate(-50%, -50%) scale(1.4); }
+  60% { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+  100% { opacity: 0; transform: translate(-50%, -50%) scale(1); }
+}
+.camera-controls { display: flex; gap: 8px; align-items: center; margin-top: 12px; flex-wrap: wrap; }
+.camera-ctrl-btn { flex: 1; min-width: 70px; background: var(--surface2); color: var(--text); border: 1px solid var(--border); padding: 11px 6px; border-radius: 10px; font-size: 0.9rem; font-weight: 600; cursor: pointer; }
+.camera-ctrl-btn.active { background: var(--primary); border-color: var(--primary); color: #fff; }
+.zoom-label { min-width: 44px; text-align: center; font-weight: 700; color: var(--text-dim); }
