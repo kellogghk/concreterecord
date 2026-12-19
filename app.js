@@ -85,6 +85,16 @@
     btnToday: document.getElementById('btn-today'),
     btnClearDay: document.getElementById('btn-clear-day'),
 
+    // QR Code
+    btnScanQr: document.getElementById('btn-scan-qr'),
+    btnPhotoQr: document.getElementById('btn-photo-qr'),
+    qrPhotoInput: document.getElementById('qr-photo-input'),
+    cameraModal: document.getElementById('camera-modal'),
+    btnCloseCamera: document.getElementById('btn-close-camera'),
+    btnCameraPhoto: document.getElementById('btn-camera-photo'),
+    qrVideo: document.getElementById('qr-video'),
+    cameraStatus: document.getElementById('camera-status'),
+
     // Toast
     toast: document.getElementById('toast'),
   };
@@ -132,6 +142,20 @@
   function nowTimeString() {
     const now = new Date();
     return `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+  }
+
+  function escapeHtml(value) {
+    return String(value == null ? '' : value)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function csvCell(value) {
+    const text = String(value == null ? '' : value);
+    return /[",\n]/.test(text) ? '"' + text.replace(/"/g, '""') + '"' : text;
   }
 
   function showToast(msg) {
@@ -189,6 +213,10 @@
         if (t.cubes === undefined) t.cubes = 0;
         if (t.slump === undefined) t.slump = '';
         if (t.remark === undefined) t.remark = '';
+        if (t.deliveryNote === undefined) t.deliveryNote = '';
+        if (t.cumulativeVolume === undefined) t.cumulativeVolume = null;
+        if (t.productCode === undefined) t.productCode = '';
+        if (t.source === undefined) t.source = '';
       });
     });
 
@@ -294,17 +322,18 @@
             <div class="truck-left">
               <div class="truck-vol">${t.volume.toFixed(1)} m³</div>
               <div class="truck-info">
-                ${t.plate ? `<span class="truck-plate">${t.plate}</span>` : ''}
+                ${t.plate ? `<span class="truck-plate">${escapeHtml(t.plate)}</span>` : ''}
                 ${t.mixTime ? `<span style="color:var(--text)">英泥: ${t.mixTime}</span>` : ''}
                 <span>到達: ${t.time}</span>
                 ${transportMins !== null ? `<span style="color:var(--warning)">(運: ${transportMins}分)</span>` : ''}
                 ${isDone ? `<span style="color:var(--primary)">完成: ${t.completedTime} (用咗 ${durationMins} 分鐘)</span>` : ''}
               </div>
               <div class="truck-tags">
-                ${t.slump ? `<span class="tag tag-blue">Slump: ${t.slump}</span>` : ''}
+                ${t.deliveryNote ? `<span class="tag tag-qr">單號: ${escapeHtml(t.deliveryNote)}</span>` : ''}
+                ${t.slump ? `<span class="tag tag-blue">Slump: ${escapeHtml(t.slump)}</span>` : ''}
                 ${t.cubes > 0 ? `<span class="tag tag-orange">🧱 磚仔: ${t.cubes} 粒</span>` : ''}
               </div>
-              ${t.remark ? `<div class="tag-remark">📝 ${t.remark}</div>` : ''}
+              ${t.remark ? `<div class="tag-remark">📝 ${escapeHtml(t.remark)}</div>` : ''}
             </div>
             <div class="truck-right">
               <span class="truck-index">#${realIndex}</span>
@@ -359,7 +388,7 @@
     const cubes = parseInt(el.truckCubes.value) || 0;
     const slump = el.truckSlump.value.trim();
     const remark = el.truckRemark.value.trim();
-    const time = nowTimeString(); 
+    const time = el.truckTime.value || nowTimeString();
 
     if (!volStr || isNaN(volStr) || parseFloat(volStr) <= 0) {
       alert('請輸入有效嘅立方數');
@@ -443,6 +472,270 @@
     day.currentSlotId = newSlot.id;
     saveAllData();
     render();
+  }
+
+
+  // ---------- QR Code ----------
+  function parseQrPayload(text) {
+    const raw = String(text || '').trim();
+    if (!raw) return null;
+    const lines = raw.replace(/\r/g, '').split('\n').map(line => line.trim());
+
+    // 港興 / 房署 QR 格式（由送貨單相片實測）:
+    // GB1026890 / N/A / (空) / 18/12/2026 / 18:00 / UW6149 / 5.80 / 254.50
+    // / 001 / 10D9 / 10D98JK233 / D60/20/200 PFA + Krystaline / ...
+    const dateMatch = (lines[3] || '').match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+    const timeMatch = (lines[4] || '').match(/^(\d{1,2}):(\d{2})/);
+    const plate = (lines[5] || '').toUpperCase().replace(/\s+/g, '');
+    const volume = parseFloat(lines[6]);
+    if (lines.length >= 7 && dateMatch && timeMatch && /^[A-Z0-9]{4,10}$/.test(plate) && volume > 0 && volume <= 30) {
+      const cumulative = parseFloat(lines[7]);
+      return {
+        deliveryNote: lines[0] || '',
+        date: `${dateMatch[3]}-${dateMatch[2].padStart(2, '0')}-${dateMatch[1].padStart(2, '0')}`,
+        mixTime: `${timeMatch[1].padStart(2, '0')}:${timeMatch[2]}`,
+        plate,
+        volume,
+        cumulativeVolume: isNaN(cumulative) ? null : cumulative,
+        buyerCode: lines[8] || '',
+        siteCode: lines[9] || '',
+        productCode: lines[10] || '',
+        spec: lines[11] || '',
+        raw
+      };
+    }
+
+    // 後備解析：其他供應商格式，盡量抽車牌、立方數、日期、時間同規格
+    const plateMatch = raw.toUpperCase().match(/\b[A-Z]{1,2}\d{3,4}\b/);
+    const volumeMatch = raw.match(/(?:立方|方量|volume|qty)[^\d]{0,12}(\d+(?:\.\d+)?)/i) || raw.match(/\b(\d+\.\d{1,2})\b/);
+    const genericDate = raw.match(/(\d{4})[-/](\d{1,2})[-/](\d{1,2})/) || raw.match(/(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+    const genericTime = raw.match(/\b([01]?\d|2[0-3]):([0-5]\d)\b/);
+    const specMatch = raw.match(/\bD\d+\/\d+\/\d+[^\n]*/i);
+    const noteMatch = raw.match(/\b[A-Z]{1,3}\d{6,}\b/i);
+    if (plateMatch && volumeMatch) {
+      let date = '';
+      if (genericDate) {
+        date = genericDate[1].length === 4
+          ? `${genericDate[1]}-${genericDate[2].padStart(2, '0')}-${genericDate[3].padStart(2, '0')}`
+          : `${genericDate[3]}-${genericDate[2].padStart(2, '0')}-${genericDate[1].padStart(2, '0')}`;
+      }
+      return {
+        deliveryNote: noteMatch ? noteMatch[0].toUpperCase() : '',
+        date,
+        mixTime: genericTime ? `${genericTime[1].padStart(2, '0')}:${genericTime[2]}` : '',
+        plate: plateMatch[0],
+        volume: parseFloat(volumeMatch[1]),
+        cumulativeVolume: null,
+        buyerCode: '',
+        siteCode: '',
+        productCode: '',
+        spec: specMatch ? specMatch[0].trim() : '',
+        raw
+      };
+    }
+    return null;
+  }
+  // 方便日後測試解析格式
+  window.__parseQrPayload = parseQrPayload;
+
+  function addTruckFromQr(parsed) {
+    if (parsed.date && parsed.date !== currentDate) {
+      const ok = confirm(`QR Code 日期係 ${parsed.date}，同而家揀緊嘅 ${currentDate} 唔同。\n\n係咪轉去 ${parsed.date} 加入呢架車？`);
+      if (!ok) return false;
+      currentDate = parsed.date;
+    }
+
+    const day = getDayData(currentDate);
+    if (parsed.deliveryNote) {
+      for (const slot of day.slots) {
+        const existing = slot.trucks.find(t => (t.deliveryNote || '').toUpperCase() === parsed.deliveryNote.toUpperCase());
+        if (existing) {
+          alert(`呢張送貨單 ${parsed.deliveryNote} 已經加入咗喺「${slot.name}」，唔會重複加入。`);
+          render();
+          return false;
+        }
+      }
+    }
+
+    const slot = getCurrentSlot();
+    if (parsed.spec && slot.spec && parsed.spec.replace(/\s+/g, '').toUpperCase() !== slot.spec.replace(/\s+/g, '').toUpperCase()) {
+      const ok = confirm(`QR Code 規格係「${parsed.spec}」，同「${slot.name}」設定嘅「${slot.spec}」唔同。\n\n係咪照加入呢個槽？`);
+      if (!ok) return false;
+    }
+    if (parsed.spec && !slot.spec) slot.spec = parsed.spec;
+
+    // 如果掃描前已經填咗磚仔 / Slump / 備註，一併帶入呢架車
+    const cubes = parseInt(el.truckCubes.value) || 0;
+    const slump = el.truckSlump.value.trim();
+    const remark = el.truckRemark.value.trim();
+
+    slot.trucks.push({
+      id: generateId(),
+      plate: parsed.plate,
+      volume: parsed.volume,
+      mixTime: parsed.mixTime || '',
+      time: nowTimeString(),
+      completedTime: null,
+      cubes,
+      slump,
+      remark,
+      deliveryNote: parsed.deliveryNote || '',
+      cumulativeVolume: parsed.cumulativeVolume,
+      productCode: parsed.productCode || '',
+      source: 'qr',
+      qrRaw: parsed.raw
+    });
+
+    saveAllData();
+    el.truckPlate.value = '';
+    el.truckVolume.value = '';
+    el.truckMixTime.value = '';
+    el.truckCubes.value = '';
+    el.truckSlump.value = '';
+    el.truckRemark.value = '';
+    el.truckTime.value = nowTimeString();
+    render();
+    if (navigator.vibrate) navigator.vibrate(100);
+    showToast(`✅ QR 已加入 ${parsed.plate} (${parsed.volume} m³)`);
+    return true;
+  }
+
+  function handleQrText(text) {
+    const parsed = parseQrPayload(text);
+    if (!parsed || !parsed.plate || !(parsed.volume > 0)) {
+      alert('讀到 QR Code，但認唔到石矢車資料格式，冇加入記錄。\n\nQR 內容：\n' + String(text || '').slice(0, 300));
+      return false;
+    }
+    return addTruckFromQr(parsed);
+  }
+
+  let qrStream = null;
+  let qrScanTimer = null;
+  let qrScanning = false;
+
+  function stopCameraScan() {
+    qrScanning = false;
+    if (qrScanTimer) clearTimeout(qrScanTimer);
+    qrScanTimer = null;
+    if (qrStream) {
+      qrStream.getTracks().forEach(track => track.stop());
+      qrStream = null;
+    }
+    if (el.qrVideo) el.qrVideo.srcObject = null;
+    if (el.cameraModal) el.cameraModal.classList.add('hidden');
+  }
+
+  async function startCameraScan() {
+    if (typeof jsQR !== 'function') {
+      alert('QR 解碼庫載入唔到，請改用相片讀取，或者重新整理頁面再試。');
+      return;
+    }
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      alert('呢個瀏覽器開唔到鏡頭（鏡頭通常要 HTTPS 網址先用得）。\n\n請改用「相片讀取」，影低 QR Code 再揀相。');
+      return;
+    }
+    el.cameraModal.classList.remove('hidden');
+    el.cameraStatus.textContent = '開緊鏡頭…';
+    try {
+      qrStream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: 'environment' } },
+        audio: false
+      });
+      el.qrVideo.srcObject = qrStream;
+      await el.qrVideo.play();
+      el.cameraStatus.textContent = '將 QR Code 放喺框入面，讀到會自動加入記錄。';
+      qrScanning = true;
+      const canvas = document.createElement('canvas');
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      const scanFrame = () => {
+        if (!qrScanning) return;
+        try {
+          if (el.qrVideo.readyState >= 2 && el.qrVideo.videoWidth > 0) {
+            const scale = Math.min(1, 960 / el.qrVideo.videoWidth);
+            canvas.width = Math.round(el.qrVideo.videoWidth * scale);
+            canvas.height = Math.round(el.qrVideo.videoHeight * scale);
+            ctx.drawImage(el.qrVideo, 0, 0, canvas.width, canvas.height);
+            const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+            const code = jsQR(imageData.data, imageData.width, imageData.height, { inversionAttempts: 'attemptBoth' });
+            if (code && code.data) {
+              stopCameraScan();
+              handleQrText(code.data);
+              return;
+            }
+          }
+        } catch (e) { /* 繼續下一格 */ }
+        qrScanTimer = setTimeout(scanFrame, 120);
+      };
+      scanFrame();
+    } catch (e) {
+      stopCameraScan();
+      alert('開唔到鏡頭，可能係未俾鏡頭權限，或者唔係 HTTPS 網址。\n\n請改用「相片讀取」。');
+    }
+  }
+
+  function decodeQrFromCanvas(canvas) {
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    const code = jsQR(imageData.data, imageData.width, imageData.height, { inversionAttempts: 'attemptBoth' });
+    return code && code.data ? code.data : null;
+  }
+
+  async function handleQrPhoto(file) {
+    if (!file) return;
+    if (typeof jsQR !== 'function') {
+      alert('QR 解碼庫載入唔到，請重新整理頁面再試。');
+      return;
+    }
+    showToast('🔍 讀緊相片 QR Code…');
+    let bitmap = null;
+    let objectUrl = null;
+    try {
+      try {
+        bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
+      } catch (e) {
+        objectUrl = URL.createObjectURL(file);
+        bitmap = await new Promise((resolve, reject) => {
+          const img = new Image();
+          img.onload = () => resolve(img);
+          img.onerror = reject;
+          img.src = objectUrl;
+        });
+      }
+      const width = bitmap.width;
+      const height = bitmap.height;
+      // 試唔同縮放同中央裁切，送貨單相入面 QR 通常只佔一部分
+      const attempts = [
+        { scale: 1, crop: 1 },
+        { scale: 0.75, crop: 1 },
+        { scale: 0.5, crop: 1 },
+        { scale: 1, crop: 0.7 },
+        { scale: 1.5, crop: 0.7 },
+        { scale: 1, crop: 0.5 }
+      ];
+      for (const attempt of attempts) {
+        const cropW = Math.round(width * attempt.crop);
+        const cropH = Math.round(height * attempt.crop);
+        const sx = Math.round((width - cropW) / 2);
+        const sy = Math.round((height - cropH) / 2);
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(cropW * attempt.scale));
+        canvas.height = Math.max(1, Math.round(cropH * attempt.scale));
+        const ctx = canvas.getContext('2d', { willReadFrequently: true });
+        ctx.drawImage(bitmap, sx, sy, cropW, cropH, 0, 0, canvas.width, canvas.height);
+        const text = decodeQrFromCanvas(canvas);
+        if (text) {
+          handleQrText(text);
+          return;
+        }
+      }
+      alert('相片入面讀唔到 QR Code。\n\n試下影近啲、對焦清楚啲，或者裁到 QR Code 佔相片大啲比例再試。');
+    } catch (e) {
+      alert('讀取相片失敗，請再試一次，或者改用鏡頭掃描。');
+    } finally {
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+      if (bitmap && bitmap.close) bitmap.close();
+      el.qrPhotoInput.value = '';
+    }
   }
 
   // ---------- Modals ----------
@@ -599,17 +892,18 @@
           return `
           <div style="margin-bottom: 12px; font-size: 0.85rem; padding-bottom: 8px; border-bottom: 1px solid var(--surface2);">
             <div style="display: flex; justify-content: space-between; margin-bottom: 4px;">
-              <strong style="font-size: 0.95rem;">#${i+1} ${t.plate || '無車牌'}</strong>
+              <strong style="font-size: 0.95rem;">#${i+1} ${escapeHtml(t.plate || '無車牌')}</strong>
               <strong style="color:var(--primary)">${t.volume}m³</strong>
             </div>
             <div style="color:var(--text); margin-bottom: 4px;">
               ${mixTimeDisplay}${timeDisplay}${transportDisplay}
             </div>
             <div style="color:var(--text-dim);">
-              ${t.slump ? `Slump: ${t.slump} | ` : ''} 
+              ${t.deliveryNote ? `單號: ${escapeHtml(t.deliveryNote)} | ` : ''}
+              ${t.slump ? `Slump: ${escapeHtml(t.slump)} | ` : ''} 
               ${t.cubes > 0 ? `🧱 磚仔: ${t.cubes}粒 | ` : ''}
             </div>
-            ${t.remark ? `<div style="color:var(--warning); margin-top: 2px;">📝 ${t.remark}</div>` : ''}
+            ${t.remark ? `<div style="color:var(--warning); margin-top: 2px;">📝 ${escapeHtml(t.remark)}</div>` : ''}
           </div>
         `}).join('')}
       </div>
@@ -628,11 +922,11 @@
     }
 
     let csvContent = "\uFEFF"; 
-    csvContent += "日期,槽名稱,規格,車次,車牌,立方數 (m³),加英泥時間,到達時間,完成時間,用時(分鐘),磚仔(粒),Slump,備註\n";
+    csvContent += "日期,槽名稱,規格,車次,車牌,立方數 (m³),加英泥時間,到達時間,完成時間,用時(分鐘),磚仔(粒),Slump,備註,送貨單編號,累計送貨量 (m³),產品編號\n";
 
     slot.trucks.forEach((t, idx) => {
       const duration = t.completedTime ? timeDiffMinutes(t.time, t.completedTime) : '';
-      csvContent += `${currentDate},${slot.name},${slot.spec || ''},${idx + 1},${t.plate || ''},${t.volume},${t.mixTime || ''},${t.time},${t.completedTime || ''},${duration},${t.cubes || 0},${t.slump || ''},${t.remark || ''}\n`;
+      csvContent += [currentDate, slot.name, slot.spec || '', idx + 1, t.plate || '', t.volume, t.mixTime || '', t.time, t.completedTime || '', duration, t.cubes || 0, t.slump || '', t.remark || '', t.deliveryNote || '', t.cumulativeVolume == null ? '' : t.cumulativeVolume, t.productCode || ''].map(csvCell).join(',') + "\n";
     });
 
     csvContent += `\n總計,${slot.trucks.reduce((sum, t) => sum + t.volume, 0).toFixed(1)},\n`;
@@ -750,6 +1044,12 @@
   });
 
   el.btnClearDay.addEventListener('click', clearSlot);
+
+  if (el.btnScanQr) el.btnScanQr.addEventListener('click', startCameraScan);
+  if (el.btnPhotoQr) el.btnPhotoQr.addEventListener('click', () => el.qrPhotoInput.click());
+  if (el.qrPhotoInput) el.qrPhotoInput.addEventListener('change', (e) => handleQrPhoto(e.target.files[0]));
+  if (el.btnCloseCamera) el.btnCloseCamera.addEventListener('click', stopCameraScan);
+  if (el.btnCameraPhoto) el.btnCameraPhoto.addEventListener('click', () => { stopCameraScan(); el.qrPhotoInput.click(); });
 
   // ---------- Init ----------
   el.truckTime.value = nowTimeString();

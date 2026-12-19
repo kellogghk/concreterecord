@@ -1,9 +1,10 @@
-const CACHE_NAME = 'concrete-pwa-v7';
+const CACHE_NAME = 'concrete-pwa-v8-qr';
 const ASSETS = [
   './',
   './index.html',
   './style.css',
   './app.js',
+  './jsqr.js',
   './manifest.json',
   './icon-192.png',
   './icon-512.png'

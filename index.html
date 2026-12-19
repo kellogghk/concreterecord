@@ -85,6 +85,14 @@
     <!-- Add Truck Form -->
     <section class="add-section">
       <h2>記錄石矢車到達</h2>
+
+      <!-- QR Code 掃描 -->
+      <div class="qr-actions">
+        <button id="btn-scan-qr" class="qr-btn qr-btn-primary" type="button">📷 掃 QR Code</button>
+        <button id="btn-photo-qr" class="qr-btn" type="button">🖼️ 相片讀取</button>
+        <input type="file" id="qr-photo-input" accept="image/*" hidden />
+      </div>
+      <p class="qr-hint">掃送貨單 QR Code 後會自動加入車牌、立方數同加英泥時間；重複送貨單會先警告，唔會重複加入。</p>
       
       <!-- 第一行：車牌、立方數 -->
       <div class="form-row">
@@ -270,9 +278,28 @@
     </div>
   </div>
 
+  <!-- Camera QR Modal -->
+  <div id="camera-modal" class="modal hidden">
+    <div class="modal-content camera-content">
+      <div class="modal-header">
+        <h2>掃 QR Code</h2>
+        <button id="btn-close-camera" class="icon-btn">✕</button>
+      </div>
+      <div class="camera-wrap">
+        <video id="qr-video" playsinline muted></video>
+        <div class="camera-frame"></div>
+      </div>
+      <p class="hint" id="camera-status">將 QR Code 放喺框入面，讀到會自動加入記錄。</p>
+      <div class="modal-footer">
+        <button id="btn-camera-photo" class="primary-btn" style="background: var(--surface2);">改用相片讀取</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Toast Message -->
   <div id="toast" class="toast">✅ 已成功加入記錄</div>
 
+  <script src="jsqr.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
