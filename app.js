@@ -2,12 +2,16 @@
   'use strict';
 
   // App 版本：每次出新版，呢度同 sw.js 嘅 CACHE_NAME 一齊改（v1、v2、v3…）
-  const APP_VERSION = 'v4';
+  const APP_VERSION = 'v7';
 
   // ---------- State ----------
   let currentDate = formatDate(new Date());
   let data = loadAllData();
   let currentSlotId = null;
+  let showPlantBreakdown = false;
+  let selectMode = false;
+  let selectedTruckIds = new Set();
+  let selectionSlotKey = '';
 
   // ---------- DOM ----------
   const el = {
@@ -17,6 +21,7 @@
     slotNameDisplay: document.getElementById('slot-name-display'),
     displayTarget: document.getElementById('display-target'),
     displaySpec: document.getElementById('display-spec'),
+    displayStartTime: document.getElementById('display-start-time'),
     
     totalArrived: document.getElementById('total-arrived'),
     totalRemaining: document.getElementById('total-remaining'),
@@ -30,6 +35,12 @@
     etaDetail: document.getElementById('eta-detail'),
     specBreakdown: document.getElementById('spec-breakdown'),
     specBreakdownList: document.getElementById('spec-breakdown-list'),
+    plantBreakdown: document.getElementById('plant-breakdown'),
+    btnTogglePlant: document.getElementById('btn-toggle-plant'),
+    btnSelectMode: document.getElementById('btn-select-mode'),
+    selectionPanel: document.getElementById('selection-panel'),
+    returnedBreakdown: document.getElementById('returned-breakdown'),
+    returnedBreakdownList: document.getElementById('returned-breakdown-list'),
 
     // Inputs
     truckPlate: document.getElementById('truck-plate'),
@@ -57,6 +68,7 @@
     settingTarget: document.getElementById('setting-target'),
     settingSpec: document.getElementById('setting-spec'),
     settingCapacity: document.getElementById('setting-capacity'),
+    settingStartTime: document.getElementById('setting-start-time'),
     btnSaveSettings: document.getElementById('btn-save-settings'),
     btnDeleteSlot: document.getElementById('btn-delete-slot'),
     
@@ -214,6 +226,7 @@
 
     day.slots.forEach(slot => {
       if (!slot.trucks) slot.trucks = [];
+      if (slot.startTime === undefined) slot.startTime = '';
       slot.trucks.forEach(t => {
         if (t.spec === undefined) {
           let recoveredSpec = '';
@@ -238,6 +251,8 @@
         if (t.cumulativeVolume === undefined) t.cumulativeVolume = null;
         if (t.productCode === undefined) t.productCode = '';
         if (t.source === undefined) t.source = '';
+        if (t.returned === undefined) t.returned = false;
+        if (t.returnedTime === undefined) t.returnedTime = null;
       });
     });
 
@@ -261,6 +276,7 @@
       target: null,
       spec: '',
       capacity: null,
+      startTime: '',
       trucks: []
     };
   }
@@ -294,6 +310,44 @@
   }
   window.__groupTrucksBySpec = groupTrucksBySpec;
 
+  // 送貨單編號開頭分廠：TA = 大埔廠，GA = 青衣廠
+  function plantOfTruck(t) {
+    let note = String((t && t.deliveryNote) || '').trim().toUpperCase();
+    if (!note && t && t.qrRaw) note = String(t.qrRaw).trim().split('\n')[0].trim().toUpperCase();
+    if (note.startsWith('TA')) return '大埔';
+    if (note.startsWith('GA')) return '青衣';
+    return '';
+  }
+  window.__plantOfTruck = plantOfTruck;
+
+  function groupTrucksByPlantAndSpec(trucks) {
+    const plants = [];
+    const byPlant = new Map();
+    (trucks || []).forEach(t => {
+      const plant = plantOfTruck(t) || '未註明廠';
+      if (!byPlant.has(plant)) {
+        const group = { plant, volume: 0, count: 0, specs: [] };
+        byPlant.set(plant, group);
+        plants.push(group);
+      }
+      const group = byPlant.get(plant);
+      group.volume += Number(t.volume) || 0;
+      group.count += 1;
+    });
+    plants.forEach(group => {
+      group.specs = groupTrucksBySpec((trucks || []).filter(t => (plantOfTruck(t) || '未註明廠') === group.plant));
+    });
+    const order = { '大埔': 0, '青衣': 1, '未註明廠': 2 };
+    plants.sort((a, b) => (order[a.plant] ?? 3) - (order[b.plant] ?? 3));
+    return plants;
+  }
+  window.__groupTrucksByPlantAndSpec = groupTrucksByPlantAndSpec;
+
+  // 全車回廠嘅車唔計入石矢總數同車數
+  function activeTrucks(trucks) { return (trucks || []).filter(t => !t.returned); }
+  function returnedTrucks(trucks) { return (trucks || []).filter(t => t.returned); }
+  window.__activeTrucks = activeTrucks;
+
   function dateTimeMs(dateStr, timeStr) {
     if (!dateStr || !timeStr) return null;
     const [y, m, d] = dateStr.split('-').map(Number);
@@ -307,9 +361,11 @@
     return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
   }
 
-  // 用最近 1 小時完成車輛「入場至離開」時間估算
+  // 預算完成時間：
+  // 有預定開槽時間就用「開槽至而家平均每小時完成幾多架車」計；
+  // 未設定開槽時間就用返最近 1 小時入場至離開時間估算。
   function computeEtaEstimate(slot, remainingVol, neededTrucks, referenceMs, dateStr) {
-    const trucks = (slot && slot.trucks) || [];
+    const trucks = activeTrucks(slot && slot.trucks);
     const completed = trucks
       .filter(t => t.completedTime && t.time)
       .map(t => {
@@ -322,6 +378,39 @@
       .sort((a, b) => a.completedMs - b.completedMs);
 
     const incomplete = trucks.filter(t => !t.completedTime && t.time);
+
+    // 方法一：開槽時間至而家，平均每小時完成車數
+    if (slot && slot.startTime) {
+      let startMs = dateTimeMs(dateStr, slot.startTime);
+      if (startMs !== null && startMs > referenceMs && startMs - referenceMs > 12 * 60 * 60000) {
+        startMs -= 24 * 60 * 60 * 1000; // 開槽時間係尋晚，跨午夜
+      }
+      const elapsedMins = startMs !== null ? (referenceMs - startMs) / 60000 : 0;
+      if (completed.length > 0 && elapsedMins >= 15) {
+        const ratePerHour = completed.length / (elapsedMins / 60);
+        const remainingToComplete = incomplete.length + Math.max(0, neededTrucks || 0);
+        const durationMins = ratePerHour > 0 ? remainingToComplete / ratePerHour * 60 : 0;
+        const finishMs = referenceMs + durationMins * 60000;
+        return {
+          ok: true,
+          method: 'rate',
+          durationMins,
+          finishMs,
+          finishTime: formatClock(finishMs),
+          ratePerHour,
+          completedCount: completed.length,
+          elapsedMins,
+          startTime: slot.startTime,
+          remainingToComplete,
+          incompleteCount: incomplete.length
+        };
+      }
+      if (completed.length === 0) {
+        return { ok: false, reason: 'no-completed', sampleCount: 0, incompleteCount: incomplete.length, startTime: slot.startTime };
+      }
+      // 開槽未夠 15 分鐘，平均數唔穩定，跌落方法二
+    }
+
     if (completed.length === 0) {
       return { ok: false, reason: 'no-completed', sampleCount: 0, incompleteCount: incomplete.length };
     }
@@ -387,9 +476,15 @@
       el.slotTabs.appendChild(btn);
     });
 
+    const slotKey = currentDate + '|' + slot.id;
+    if (slotKey !== selectionSlotKey) {
+      selectionSlotKey = slotKey;
+      selectedTruckIds = new Set();
+    }
     el.slotNameDisplay.textContent = slot.name;
+    if (el.displayStartTime) el.displayStartTime.textContent = slot.startTime || '未設定';
     el.displayTarget.textContent = slot.target != null ? slot.target + ' m³' : '未設定';
-    const specGroups = groupTrucksBySpec(slot.trucks);
+    const specGroups = groupTrucksBySpec(activeTrucks(slot.trucks));
     const specsInSlot = specGroups.map(g => g.spec).filter(spec => spec !== '未註明規格');
     el.displaySpec.textContent = specsInSlot.length > 0 ? specsInSlot.join('、') : (slot.spec ? slot.spec : '未設定');
     if (el.truckSpec && !el.truckSpec.value) {
@@ -397,7 +492,7 @@
       el.truckSpec.value = (lastTruck && lastTruck.spec) || slot.spec || '';
     }
 
-    const arrived = slot.trucks.reduce((sum, t) => sum + t.volume, 0);
+    const arrived = activeTrucks(slot.trucks).reduce((sum, t) => sum + t.volume, 0);
     const target = slot.target != null ? slot.target : 0;
     const remaining = Math.max(0, target - arrived);
     const capacity = slot.capacity != null && slot.capacity > 0 ? slot.capacity : null;
@@ -431,10 +526,89 @@
             <span class="spec-name">${escapeHtml(g.spec)}</span>
             <span class="spec-amount">${g.volume.toFixed(1)} m³ <small>(${g.count} 架)</small></span>
           </div>`).join('');
+        if (el.btnTogglePlant) el.btnTogglePlant.textContent = showPlantBreakdown ? '🏭 收起按廠' : '🏭 按廠睇';
+        if (el.plantBreakdown) {
+          el.plantBreakdown.style.display = showPlantBreakdown ? 'block' : 'none';
+          el.plantBreakdown.innerHTML = showPlantBreakdown
+            ? groupTrucksByPlantAndSpec(activeTrucks(slot.trucks)).map(pg => `
+              <div class="plant-group">
+                <div class="plant-title">${escapeHtml(pg.plant)}${pg.plant === '未註明廠' ? '' : '廠'}：${pg.volume.toFixed(1)} m³（${pg.count} 架）</div>
+                ${pg.specs.map(g => `
+                  <div class="spec-row">
+                    <span class="spec-name">${escapeHtml(g.spec)}</span>
+                    <span class="spec-amount">${g.volume.toFixed(1)} m³ <small>(${g.count} 架)</small></span>
+                  </div>`).join('')}
+              </div>`).join('')
+            : '';
+        }
+      }
+    }
+
+    if (el.returnedBreakdown && el.returnedBreakdownList) {
+      const returned = returnedTrucks(slot.trucks);
+      if (returned.length === 0) {
+        el.returnedBreakdown.style.display = 'none';
+        el.returnedBreakdownList.innerHTML = '';
+      } else {
+        const returnedVol = returned.reduce((sum, t) => sum + t.volume, 0);
+        el.returnedBreakdown.style.display = 'block';
+        el.returnedBreakdownList.innerHTML = `
+          <div class="spec-row">
+            <span class="spec-name">回廠總數</span>
+            <span class="spec-amount" style="color:#EF9A9A;">${returnedVol.toFixed(1)} m³ <small>(${returned.length} 架)</small></span>
+          </div>
+          ${groupTrucksBySpec(returned).map(g => `
+          <div class="spec-row">
+            <span class="spec-name">${escapeHtml(g.spec)}</span>
+            <span class="spec-amount" style="color:#EF9A9A;">${g.volume.toFixed(1)} m³ <small>(${g.count} 架)</small></span>
+          </div>`).join('')}
+          ${returned.map(t => {
+            const idx = slot.trucks.indexOf(t) + 1;
+            return `<div class="spec-row">
+              <span class="spec-name">#${idx} ${escapeHtml(t.plate || '無車牌')}${plantOfTruck(t) ? '（' + plantOfTruck(t) + '廠）' : ''}${t.spec ? ' ' + escapeHtml(t.spec) : ''}</span>
+              <span class="spec-amount" style="color:#EF9A9A;">${Number(t.volume).toFixed(1)} m³</span>
+            </div>`;
+          }).join('')}`;
       }
     }
 
     updateETA(slot, remaining, neededTrucks);
+
+    if (el.btnSelectMode) el.btnSelectMode.textContent = selectMode ? '✕ 退出揀車' : '🧮 揀車計數';
+    if (el.selectionPanel) {
+      if (!selectMode) {
+        el.selectionPanel.style.display = 'none';
+        el.selectionPanel.innerHTML = '';
+      } else {
+        const chosenAll = slot.trucks.filter(t => selectedTruckIds.has(t.id));
+        const chosen = activeTrucks(chosenAll);
+        const chosenReturned = returnedTrucks(chosenAll);
+        const chosenVol = chosen.reduce((sum, t) => sum + t.volume, 0);
+        const chosenReturnedVol = chosenReturned.reduce((sum, t) => sum + t.volume, 0);
+        el.selectionPanel.style.display = 'block';
+        el.selectionPanel.innerHTML = `
+          <div class="sel-total">已揀 ${chosen.length} 架，共 ${chosenVol.toFixed(1)} m³</div>
+          ${chosenReturned.length > 0 ? `<div style="font-size:0.85rem;color:#EF9A9A;margin-bottom:6px;">另揀咗回廠 ${chosenReturned.length} 架，共 ${chosenReturnedVol.toFixed(1)} m³（唔計入上面總數）</div>` : ''}
+          ${chosen.length === 0
+            ? '<div style="font-size:0.85rem;color:var(--text-dim);">撳下面車次記錄前面嘅格仔揀車，可以自由組合，例如第 1 至 7 車加第 10 車。</div>'
+            : groupTrucksBySpec(chosen).map(g => `
+              <div class="spec-row">
+                <span class="spec-name">${escapeHtml(g.spec)}</span>
+                <span class="spec-amount">${g.volume.toFixed(1)} m³ <small>(${g.count} 架)</small></span>
+              </div>`).join('')}
+          <div class="sel-actions">
+            <button class="btn-action" id="btn-select-all" type="button">全選</button>
+            <button class="btn-action" id="btn-select-clear" type="button">清除</button>
+            <button class="btn-action" id="btn-select-done" type="button">完成</button>
+          </div>`;
+        const btnAll = document.getElementById('btn-select-all');
+        const btnClearSel = document.getElementById('btn-select-clear');
+        const btnDoneSel = document.getElementById('btn-select-done');
+        if (btnAll) btnAll.onclick = () => { slot.trucks.forEach(t => selectedTruckIds.add(t.id)); render(); };
+        if (btnClearSel) btnClearSel.onclick = () => { selectedTruckIds = new Set(); render(); };
+        if (btnDoneSel) btnDoneSel.onclick = () => { selectMode = false; render(); };
+      }
+    }
 
     const trucks = [...slot.trucks].reverse();
     el.truckList.innerHTML = '';
@@ -452,10 +626,11 @@
         const transportMins = (t.mixTime && t.time) ? timeDiffMinutes(t.mixTime, t.time) : null;
 
         const item = document.createElement('div');
-        item.className = `truck-item ${isDone ? 'completed' : ''}`;
+        item.className = `truck-item ${isDone ? 'completed' : ''} ${t.returned ? 'returned' : ''} ${selectMode && selectedTruckIds.has(t.id) ? 'selected' : ''}`;
         
         item.innerHTML = `
           <div class="truck-main-row">
+            ${selectMode ? `<input type="checkbox" class="truck-select" data-id="${t.id}" ${selectedTruckIds.has(t.id) ? 'checked' : ''} aria-label="揀呢架車計數" />` : ''}
             <div class="truck-left">
               <div class="truck-vol">${t.volume.toFixed(1)} m³</div>
               <div class="truck-info">
@@ -466,6 +641,8 @@
                 ${isDone ? `<span style="color:var(--primary)">完成: ${t.completedTime} (用咗 ${durationMins} 分鐘)</span>` : ''}
               </div>
               <div class="truck-tags">
+                ${t.returned ? `<span class="tag tag-returned">🏭 全車回廠${t.returnedTime ? ' ' + t.returnedTime : ''}</span>` : ''}
+                ${plantOfTruck(t) ? `<span class="tag tag-plant">${plantOfTruck(t)}廠</span>` : ''}
                 ${t.spec ? `<span class="tag tag-spec">${escapeHtml(t.spec)}</span>` : ''}
                 ${t.cumulativeVolume != null ? `<span class="tag tag-cumulative">累計: ${Number(t.cumulativeVolume).toFixed(1)} m³</span>` : ''}
                 ${t.slump ? `<span class="tag tag-blue">Slump: ${escapeHtml(t.slump)}</span>` : ''}
@@ -482,6 +659,9 @@
               ? `<button class="btn-action btn-undo" data-id="${t.id}">↩️ 取消完成</button>`
               : `<button class="btn-action btn-complete" data-id="${t.id}">⏱️ 標記完成</button>`
             }
+            ${t.returned
+              ? `<button class="btn-action btn-unreturn" data-id="${t.id}">↩️ 取消回廠</button>`
+              : `<button class="btn-action btn-return" data-id="${t.id}">🏭 全車回廠</button>`}
             <button class="btn-action btn-edit" data-id="${t.id}">✏️ 改</button>
             <button class="btn-delete" data-id="${t.id}">🗑️ 刪</button>
           </div>
@@ -494,7 +674,7 @@
   }
 
   function updateETA(slot, remainingVol, neededTrucks) {
-    const incompleteCount = slot.trucks.filter(t => !t.completedTime).length;
+    const incompleteCount = activeTrucks(slot.trucks).filter(t => !t.completedTime).length;
     if (remainingVol <= 0 && neededTrucks <= 0 && incompleteCount === 0) {
       el.etaBanner.style.display = 'none';
       return;
@@ -508,14 +688,21 @@
     if (!estimate.ok) {
       el.etaDuration.textContent = '未有足夠數據';
       el.etaFinishTime.textContent = '--:--';
-      if (el.etaDetail) el.etaDetail.textContent = '要有一架車標記完成，先可以用最近1小時入場至離開時間估算。';
+      if (el.etaDetail) el.etaDetail.textContent = slot.startTime
+        ? `預定開槽 ${slot.startTime}，要有一架車標記完成，先可以計平均每小時落幾多車。`
+        : '喺槽設定入預定開槽時間，就可以按平均每小時完成車數估算；或者等一架車標記完成，用最近1小時時間估算。';
       return;
     }
     el.etaDuration.textContent = formatDuration(estimate.durationMins);
     el.etaFinishTime.textContent = estimate.finishTime;
     if (el.etaDetail) {
-      el.etaDetail.textContent = `根據${estimate.windowLabel} ${estimate.sampleCount} 架完成車，平均每車入場至離開 ${Math.round(estimate.avgMins)} 分鐘估算` +
-        (estimate.incompleteCount > 0 ? `，包括而家未完成嘅 ${estimate.incompleteCount} 架` : '') + '。';
+      if (estimate.method === 'rate') {
+        el.etaDetail.textContent = `由預定開槽 ${estimate.startTime} 至而家 ${formatDuration(estimate.elapsedMins)}，完成咗 ${estimate.completedCount} 架，平均每小時 ${estimate.ratePerHour.toFixed(1)} 架；仲有 ${estimate.remainingToComplete} 架要完成` +
+          (estimate.incompleteCount > 0 ? `（包括已入場未完成 ${estimate.incompleteCount} 架）` : '') + '。';
+      } else {
+        el.etaDetail.textContent = `根據${estimate.windowLabel} ${estimate.sampleCount} 架完成車，平均每車入場至離開 ${Math.round(estimate.avgMins)} 分鐘估算` +
+          (estimate.incompleteCount > 0 ? `，包括而家未完成嘅 ${estimate.incompleteCount} 架` : '') + '。喺槽設定入預定開槽時間，估算會再準啲。';
+      }
     }
   }
 
@@ -587,10 +774,38 @@
     const slot = getCurrentSlot();
     const truck = slot.trucks.find(t => t.id === id);
     if (!truck) return;
+    const index = slot.trucks.indexOf(truck) + 1;
+    if (!confirm(`確定取消 #${index}${truck.plate ? ' ' + truck.plate : ''} 嘅完成狀態？\n\n完成時間 ${truck.completedTime || ''} 會被清除。`)) return;
     truck.completedTime = null;
     saveAllData();
     render();
     showToast(`↩️ 已取消完成狀態`);
+  }
+
+  function returnTruck(id) {
+    const slot = getCurrentSlot();
+    const truck = slot.trucks.find(t => t.id === id);
+    if (!truck || truck.returned) return;
+    const index = slot.trucks.indexOf(truck) + 1;
+    if (!confirm(`確定 #${index}${truck.plate ? ' ' + truck.plate : ''} 全車回廠？\n\n呢架車 ${Number(truck.volume).toFixed(1)} m³${truck.spec ? '（' + truck.spec + '）' : ''} 將唔會計入石矢總數同車數，但會保留喺回廠記錄入面。`)) return;
+    truck.returned = true;
+    truck.returnedTime = nowTimeString();
+    saveAllData();
+    render();
+    showToast(`🏭 #${index} ${truck.plate || ''} 已標記全車回廠`);
+  }
+
+  function unreturnTruck(id) {
+    const slot = getCurrentSlot();
+    const truck = slot.trucks.find(t => t.id === id);
+    if (!truck || !truck.returned) return;
+    const index = slot.trucks.indexOf(truck) + 1;
+    if (!confirm(`確定取消 #${index}${truck.plate ? ' ' + truck.plate : ''} 嘅全車回廠？\n\n呢架車會重新計入石矢總數同車數。`)) return;
+    truck.returned = false;
+    truck.returnedTime = null;
+    saveAllData();
+    render();
+    showToast(`↩️ #${index} ${truck.plate || ''} 已取消回廠`);
   }
 
   function deleteTruck(id) {
@@ -853,9 +1068,9 @@
               }).catch(() => { nativeDetector = null; });
             }
 
-            // 輪流用唔同掃法，兼顧大 QR、細 QR 同唔夠光：
-            // 0 全畫面、1 中央放大、2 中央再放大、3 全畫面加強對比
-            const mode = frameCount % 4;
+            // 輪流用唔同掃法，兼顧大 QR、細 QR、唔夠光同螢幕紋：
+            // 0 全畫面、1 中央放大、2 中央再放大、3 加強對比、4 縮細再放大去紋
+            const mode = frameCount % 5;
             let sx = 0, sy = 0, cropW = vw, cropH = vh, targetW = 1600;
             if (mode === 1) {
               cropW = Math.round(vw * 0.6); cropH = Math.round(vh * 0.6);
@@ -869,7 +1084,23 @@
             const scale = targetW / cropW;
             canvas.width = Math.max(1, Math.round(cropW * scale));
             canvas.height = Math.max(1, Math.round(cropH * scale));
-            ctx.drawImage(el.qrVideo, sx, sy, cropW, cropH, 0, 0, canvas.width, canvas.height);
+            if (mode === 4) {
+              // 先縮到細尺寸再放大，螢幕斜紋（moiré）會被平均走
+              const small = document.createElement('canvas');
+              small.width = 400;
+              small.height = Math.max(1, Math.round(400 * cropH / cropW));
+              const sctx = small.getContext('2d');
+              sctx.imageSmoothingEnabled = true;
+              sctx.imageSmoothingQuality = 'high';
+              sctx.drawImage(el.qrVideo, sx, sy, cropW, cropH, 0, 0, small.width, small.height);
+              canvas.width = 1000;
+              canvas.height = Math.max(1, Math.round(1000 * cropH / cropW));
+              ctx.imageSmoothingEnabled = true;
+              ctx.imageSmoothingQuality = 'high';
+              ctx.drawImage(small, 0, 0, canvas.width, canvas.height);
+            } else {
+              ctx.drawImage(el.qrVideo, sx, sy, cropW, cropH, 0, 0, canvas.width, canvas.height);
+            }
             if (mode === 3) enhanceCanvasContrast(canvas);
             const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
 
@@ -938,8 +1169,10 @@
     return false;
   }
 
+  let zxingLoadOk = false;
+  let zxingLoadFailed = false;
   async function decodeQrWithZxing(imageData) {
-    if (!prepareZxing() || typeof window.ZXingWASM.readBarcodes !== 'function') return null;
+    if (!prepareZxing() || typeof window.ZXingWASM.readBarcodes !== 'function') { zxingLoadFailed = true; return null; }
     try {
       const results = await window.ZXingWASM.readBarcodes(imageData, {
         formats: ['QRCode'],
@@ -949,8 +1182,10 @@
         tryDownscale: true,
         maxNumberOfSymbols: 1
       });
+      zxingLoadOk = true;
       return results && results.length && results[0].text ? results[0].text : null;
     } catch (e) {
+      if (!zxingLoadOk) zxingLoadFailed = true;
       return null;
     }
   }
@@ -1019,10 +1254,44 @@
         return canvas;
       };
 
-      // 1) 先試全張相（太大就縮到最長邊 2000px，保留細節又唔會太慢）
-      const fullScale = Math.min(1, 2000 / Math.max(width, height));
-      let text = await decodeQrCanvasStrong(makeCanvas(0, 0, width, height, fullScale));
-      if (text) { handleQrText(text); return; }
+      // 1) 先試全張相，逐個尺寸試：反光/螢幕相嘅 QR 對縮放比例好敏感，
+      //    同一張相某個尺寸讀唔到，縮細少少反而讀到（2026-12-21 實測）
+      let text = null;
+      const longEdge = Math.max(width, height);
+      const fullSizes = [2000, 1600, 1400, 1200, 1000, 900, 800]
+        .filter(size => size < longEdge);
+      fullSizes.unshift(Math.min(longEdge, 2000));
+      for (const size of [...new Set(fullSizes)]) {
+        const scale = size / longEdge;
+        text = await decodeQrCanvasStrong(makeCanvas(0, 0, width, height, scale));
+        if (text) { handleQrText(text); return; }
+      }
+      // 1b) 加強對比（灰階拉闊）全張再試兩個尺寸
+      for (const size of [1400, 1000]) {
+        if (size >= longEdge) continue;
+        const scale = size / longEdge;
+        const canvas = enhanceCanvasContrast(makeCanvas(0, 0, width, height, scale));
+        text = await decodeQrCanvasStrong(canvas);
+        if (text) { handleQrText(text); return; }
+      }
+
+      // 1c) 去螢幕紋：先縮到細尺寸再放大，斜紋會被平均走
+      //     （2026-12-21 實測：有紋相縮到 400px 再放大即讀到）
+      for (const smallEdge of [500, 420, 350]) {
+        if (smallEdge >= longEdge) continue;
+        const smallScale = smallEdge / longEdge;
+        const small = makeCanvas(0, 0, width, height, smallScale);
+        const canvas = document.createElement('canvas');
+        const upScale = 1000 / Math.max(small.width, small.height);
+        canvas.width = Math.round(small.width * upScale);
+        canvas.height = Math.round(small.height * upScale);
+        const ctx = canvas.getContext('2d', { willReadFrequently: true });
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(small, 0, 0, canvas.width, canvas.height);
+        text = await decodeQrCanvasStrong(canvas);
+        if (text) { handleQrText(text); return; }
+      }
 
       // 2) 自動放大分區搜尋：將相切成重疊嘅正方形區塊逐格放大掃，
       //    QR 喺相入面偏左、偏上、細、反光都搵到。由近中央開始掃。
@@ -1068,7 +1337,11 @@
         if (text) { handleQrText(text); return; }
       }
 
-      alert('相片入面讀唔到 QR Code，已經自動放大分區搜尋過。\n\n試下影近啲、避開反光，或者改用鏡頭掃描。');
+      if (zxingLoadFailed && !zxingLoadOk) {
+        alert('相片入面讀唔到 QR Code，而且強力解碼器載入唔到。\n\n請檢查 GitHub 有冇上載 zxing-reader.js 同 zxing_reader.wasm 兩個檔案，缺一不可。\n\n暫時可以改用鏡頭掃描。');
+      } else {
+        alert('相片入面讀唔到 QR Code，已經試過唔同尺寸、加強對比同自動放大分區搜尋。\n\n試下影近啲、避開反光，或者改用鏡頭掃描。');
+      }
     } catch (e) {
       alert('讀取相片失敗，請再試一次，或者改用鏡頭掃描。');
     } finally {
@@ -1137,6 +1410,7 @@
     el.settingTarget.value = slot.target != null ? slot.target : '';
     el.settingSpec.value = slot.spec || '';
     el.settingCapacity.value = slot.capacity != null ? slot.capacity : '';
+    if (el.settingStartTime) el.settingStartTime.value = slot.startTime || '';
     el.settingsModal.classList.remove('hidden');
   }
 
@@ -1151,6 +1425,7 @@
     
     const capacityStr = el.settingCapacity.value.trim();
     slot.capacity = capacityStr === '' ? null : parseFloat(capacityStr);
+    slot.startTime = el.settingStartTime ? el.settingStartTime.value : (slot.startTime || '');
 
     saveAllData();
     el.settingsModal.classList.add('hidden');
@@ -1182,7 +1457,10 @@
       return;
     }
 
-    const totalVol = trucks.reduce((sum, t) => sum + t.volume, 0);
+    const active = activeTrucks(trucks);
+    const returned = returnedTrucks(trucks);
+    const totalVol = active.reduce((sum, t) => sum + t.volume, 0);
+    const returnedVol = returned.reduce((sum, t) => sum + t.volume, 0);
     const startTime = trucks[0].time;
     
     const lastTruck = trucks[trucks.length - 1];
@@ -1196,17 +1474,34 @@
         <div class="report-title">${slot.name} - ${currentDate}</div>
         <div class="report-row"><span class="report-label">石矢規格:</span> <span class="report-val">${slot.spec || '未設定'}</span></div>
         <div class="report-row"><span class="report-label">總落石矢量:</span> <span class="report-val" style="color:var(--primary)">${totalVol.toFixed(1)} m³</span></div>
-        <div class="report-row"><span class="report-label">總車數:</span> <span class="report-val">${trucks.length} 架</span></div>
+        <div class="report-row"><span class="report-label">總車數:</span> <span class="report-val">${active.length} 架${returned.length > 0 ? `（另有回廠 ${returned.length} 架唔計）` : ''}</span></div>
       </div>
 
       <div class="report-section">
         <div class="report-title">按規格已到</div>
-        ${groupTrucksBySpec(trucks).map(g => `<div class="report-row"><span class="report-label">${escapeHtml(g.spec)}:</span> <span class="report-val">${g.volume.toFixed(1)} m³ (${g.count} 架)</span></div>`).join('')}
+        ${groupTrucksBySpec(active).map(g => `<div class="report-row"><span class="report-label">${escapeHtml(g.spec)}:</span> <span class="report-val">${g.volume.toFixed(1)} m³ (${g.count} 架)</span></div>`).join('')}
       </div>
 
       <div class="report-section">
+        <div class="report-title">按廠及規格已到</div>
+        ${groupTrucksByPlantAndSpec(active).map(pg => `
+          <div class="report-row"><span class="report-label"><strong>${escapeHtml(pg.plant)}${pg.plant === '未註明廠' ? '' : '廠'}</strong>:</span> <span class="report-val">${pg.volume.toFixed(1)} m³ (${pg.count} 架)</span></div>
+          ${pg.specs.map(g => `<div class="report-row" style="padding-left:14px;"><span class="report-label">${escapeHtml(g.spec)}:</span> <span class="report-val">${g.volume.toFixed(1)} m³ (${g.count} 架)</span></div>`).join('')}
+        `).join('')}
+      </div>
+
+      ${returned.length > 0 ? `
+      <div class="report-section">
+        <div class="report-title">🏭 全車回廠（唔計入總數）</div>
+        <div class="report-row"><span class="report-label">回廠總數:</span> <span class="report-val">${returnedVol.toFixed(1)} m³ (${returned.length} 架)</span></div>
+        ${groupTrucksBySpec(returned).map(g => `<div class="report-row"><span class="report-label">${escapeHtml(g.spec)}:</span> <span class="report-val">${g.volume.toFixed(1)} m³ (${g.count} 架)</span></div>`).join('')}
+        ${returned.map(t => `<div class="report-row"><span class="report-label">#${trucks.indexOf(t) + 1} ${escapeHtml(t.plate || '無車牌')}${plantOfTruck(t) ? '（' + plantOfTruck(t) + '廠）' : ''} ${escapeHtml(t.spec || '')}:</span> <span class="report-val">${Number(t.volume).toFixed(1)} m³</span></div>`).join('')}
+      </div>` : ''}
+
+      <div class="report-section">
         <div class="report-title">時間記錄</div>
-        <div class="report-row"><span class="report-label">開槽時間 (第一車):</span> <span class="report-val">${startTime}</span></div>
+        ${slot.startTime ? `<div class="report-row"><span class="report-label">預定開槽時間:</span> <span class="report-val">${slot.startTime}</span></div>` : ''}
+        <div class="report-row"><span class="report-label">第一車到達:</span> <span class="report-val">${startTime}</span></div>
         <div class="report-row"><span class="report-label">收槽時間 (最後車):</span> <span class="report-val">${endTime}</span></div>
         <div class="report-row"><span class="report-label">總共用時:</span> <span class="report-val" style="color:var(--warning)">${formatDuration(totalDuration)}</span></div>
       </div>
@@ -1244,6 +1539,8 @@
               ${mixTimeDisplay}${timeDisplay}${transportDisplay}
             </div>
             <div style="color:var(--text-dim);">
+              ${t.returned ? `🏭 全車回廠 | ` : ''}
+              ${plantOfTruck(t) ? `${plantOfTruck(t)}廠 | ` : ''}
               ${t.spec ? `規格: ${escapeHtml(t.spec)} | ` : ''}
               ${t.cumulativeVolume != null ? `累計: ${Number(t.cumulativeVolume).toFixed(1)} m³ | ` : ''}
               ${t.deliveryNote ? `單號: ${escapeHtml(t.deliveryNote)} | ` : ''}
@@ -1269,14 +1566,18 @@
     }
 
     let csvContent = "\uFEFF"; 
-    csvContent += "日期,槽名稱,規格,車次,車牌,立方數 (m³),加英泥時間,到達時間,完成時間,用時(分鐘),車身編號,Slump,備註,送貨單編號,累計送貨量 (m³),產品編號,每車規格\n";
+    csvContent += "日期,槽名稱,預定開槽時間,規格,車次,廠,車牌,立方數 (m³),加英泥時間,到達時間,完成時間,用時(分鐘),車身編號,Slump,備註,送貨單編號,累計送貨量 (m³),產品編號,每車規格,狀態\n";
 
     slot.trucks.forEach((t, idx) => {
       const duration = t.completedTime ? timeDiffMinutes(t.time, t.completedTime) : '';
-      csvContent += [currentDate, slot.name, slot.spec || '', idx + 1, t.plate || '', t.volume, t.mixTime || '', t.time, t.completedTime || '', duration, t.bodyNumber || '', t.slump || '', t.remark || '', t.deliveryNote || '', t.cumulativeVolume == null ? '' : t.cumulativeVolume, t.productCode || '', t.spec || ''].map(csvCell).join(',') + "\n";
+      csvContent += [currentDate, slot.name, slot.startTime || '', slot.spec || '', idx + 1, plantOfTruck(t) ? plantOfTruck(t) + '廠' : '', t.plate || '', t.volume, t.mixTime || '', t.time, t.completedTime || '', duration, t.bodyNumber || '', t.slump || '', t.remark || '', t.deliveryNote || '', t.cumulativeVolume == null ? '' : t.cumulativeVolume, t.productCode || '', t.spec || '', t.returned ? '全車回廠' : (t.completedTime ? '已完成' : '未完成')].map(csvCell).join(',') + "\n";
     });
 
-    csvContent += `\n總計,${slot.trucks.reduce((sum, t) => sum + t.volume, 0).toFixed(1)},\n`;
+    csvContent += `\n總計（唔計回廠）,${activeTrucks(slot.trucks).reduce((sum, t) => sum + t.volume, 0).toFixed(1)},\n`;
+    const returnedCsv = returnedTrucks(slot.trucks);
+    if (returnedCsv.length > 0) {
+      csvContent += `回廠總計,${returnedCsv.reduce((sum, t) => sum + t.volume, 0).toFixed(1)},${returnedCsv.length} 架\n`;
+    }
     if (slot.target != null) {
       csvContent += `當日目標,${slot.target},\n`;
     }
@@ -1351,6 +1652,30 @@
 
     const btnUndo = e.target.closest('.btn-undo');
     if (btnUndo) undoComplete(btnUndo.dataset.id);
+
+    const btnReturn = e.target.closest('.btn-return');
+    if (btnReturn) returnTruck(btnReturn.dataset.id);
+
+    const btnUnreturn = e.target.closest('.btn-unreturn');
+    if (btnUnreturn) unreturnTruck(btnUnreturn.dataset.id);
+  });
+
+  el.truckList.addEventListener('change', (e) => {
+    const checkbox = e.target.closest('.truck-select');
+    if (!checkbox) return;
+    if (checkbox.checked) selectedTruckIds.add(checkbox.dataset.id);
+    else selectedTruckIds.delete(checkbox.dataset.id);
+    render();
+  });
+
+  if (el.btnTogglePlant) el.btnTogglePlant.addEventListener('click', () => {
+    showPlantBreakdown = !showPlantBreakdown;
+    render();
+  });
+  if (el.btnSelectMode) el.btnSelectMode.addEventListener('click', () => {
+    selectMode = !selectMode;
+    if (!selectMode) selectedTruckIds = new Set();
+    render();
   });
 
   document.getElementById('btn-settings').addEventListener('click', openSettings);
@@ -1401,7 +1726,7 @@
   setInterval(() => {
     try {
       const slot = getCurrentSlot();
-      const arrived = slot.trucks.reduce((sum, t) => sum + t.volume, 0);
+      const arrived = activeTrucks(slot.trucks).reduce((sum, t) => sum + t.volume, 0);
       const target = slot.target != null ? slot.target : 0;
       const remaining = Math.max(0, target - arrived);
       const capacity = slot.capacity != null && slot.capacity > 0 ? slot.capacity : null;

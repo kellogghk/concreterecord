@@ -242,3 +242,24 @@ html, body {
 /* App version */
 .app-version { font-size: 0.8rem; font-weight: 700; color: var(--primary); background: rgba(76, 175, 80, 0.15); border: 1px solid rgba(76, 175, 80, 0.4); padding: 2px 8px; border-radius: 999px; vertical-align: middle; }
 .app-footer { text-align: center; color: var(--text-dim); font-size: 0.78rem; padding: 18px 0 28px; }
+
+/* v7: plant breakdown + selection calculator */
+.spec-breakdown-head { display: flex; justify-content: space-between; align-items: center; }
+.spec-breakdown-head .spec-breakdown-title { margin-bottom: 0; }
+.plant-group { margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--border); }
+.plant-title { font-size: 0.9rem; font-weight: 700; color: var(--primary); margin-bottom: 4px; }
+.tag-plant { background: rgba(171, 71, 188, 0.22); color: #E1BEE7; }
+.selection-panel { background: var(--surface); border: 1px solid var(--primary); border-radius: var(--radius); padding: 12px 14px; margin-bottom: 12px; }
+.selection-panel .sel-total { font-size: 1.05rem; font-weight: 700; color: var(--primary); margin-bottom: 6px; }
+.selection-panel .sel-actions { display: flex; gap: 8px; margin-top: 10px; }
+.selection-panel .sel-actions button { flex: 1; }
+.truck-item.selected { border-color: var(--primary); background: rgba(76, 175, 80, 0.08); opacity: 1; }
+.truck-select { width: 26px; height: 26px; flex-shrink: 0; accent-color: var(--primary); }
+
+/* v7 add-on: returned trucks */
+.returned-breakdown { border-color: rgba(239, 83, 80, 0.55); }
+.returned-breakdown .spec-breakdown-title { color: #EF9A9A; }
+.tag-returned { background: rgba(239, 83, 80, 0.25); color: #FFCDD2; font-weight: 700; }
+.truck-item.returned { border-color: rgba(239, 83, 80, 0.55); opacity: 0.75; }
+.truck-item.returned .truck-vol { text-decoration: line-through; color: #EF9A9A; }
+.btn-return { color: #FFCDD2 !important; }
