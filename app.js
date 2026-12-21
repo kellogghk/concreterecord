@@ -2,7 +2,7 @@
   'use strict';
 
   // App 版本：每次出新版，呢度同 sw.js 嘅 CACHE_NAME 一齊改（v1、v2、v3…）
-  const APP_VERSION = 'v7';
+  const APP_VERSION = 'v8';
 
   // ---------- State ----------
   let currentDate = formatDate(new Date());
@@ -655,13 +655,12 @@
             </div>
           </div>
           <div class="action-btns">
-            ${isDone 
-              ? `<button class="btn-action btn-undo" data-id="${t.id}">↩️ 取消完成</button>`
-              : `<button class="btn-action btn-complete" data-id="${t.id}">⏱️ 標記完成</button>`
-            }
             ${t.returned
               ? `<button class="btn-action btn-unreturn" data-id="${t.id}">↩️ 取消回廠</button>`
-              : `<button class="btn-action btn-return" data-id="${t.id}">🏭 全車回廠</button>`}
+              : isDone
+                ? `<button class="btn-action btn-undo" data-id="${t.id}">↩️ 取消完成</button>`
+                : `<button class="btn-action btn-complete" data-id="${t.id}">⏱️ 標記完成</button>
+                   <button class="btn-action btn-return" data-id="${t.id}">🏭 全車回廠</button>`}
             <button class="btn-action btn-edit" data-id="${t.id}">✏️ 改</button>
             <button class="btn-delete" data-id="${t.id}">🗑️ 刪</button>
           </div>
@@ -764,6 +763,7 @@
     const slot = getCurrentSlot();
     const truck = slot.trucks.find(t => t.id === id);
     if (!truck) return;
+    if (truck.returned) { alert('呢架車已經全車回廠，唔可以標記完成。要先取消回廠。'); return; }
     truck.completedTime = nowTimeString();
     saveAllData();
     render();
@@ -786,6 +786,7 @@
     const slot = getCurrentSlot();
     const truck = slot.trucks.find(t => t.id === id);
     if (!truck || truck.returned) return;
+    if (truck.completedTime) { alert('呢架車已經標記完成，唔可以全車回廠。要先取消完成。'); return; }
     const index = slot.trucks.indexOf(truck) + 1;
     if (!confirm(`確定 #${index}${truck.plate ? ' ' + truck.plate : ''} 全車回廠？\n\n呢架車 ${Number(truck.volume).toFixed(1)} m³${truck.spec ? '（' + truck.spec + '）' : ''} 將唔會計入石矢總數同車數，但會保留喺回廠記錄入面。`)) return;
     truck.returned = true;
