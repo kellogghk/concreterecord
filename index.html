@@ -17,7 +17,7 @@
     <!-- Header -->
     <header class="header">
       <div class="header-top">
-        <h1>落石矢進度 <span class="app-version" id="app-version">v8</span></h1>
+        <h1>落石矢進度 <span class="app-version" id="app-version">v9</span></h1>
         <div class="header-actions">
           <button id="btn-report" class="icon-btn" title="生成報表">📋</button>
           <button id="btn-export-csv" class="icon-btn" title="匯出 Excel (CSV)">📊</button>
@@ -80,7 +80,10 @@
 
     <!-- 全車回廠記錄（唔計入總數） -->
     <section class="spec-breakdown returned-breakdown" id="returned-breakdown" style="display: none;">
-      <div class="spec-breakdown-title">🏭 全車回廠（唔計入總數）</div>
+      <div class="spec-breakdown-head">
+        <div class="spec-breakdown-title">🏭 全車回廠（唔計入總數）</div>
+        <button id="btn-toggle-returned" class="text-btn" type="button">睇詳細</button>
+      </div>
       <div id="returned-breakdown-list"></div>
     </section>
 
@@ -181,7 +184,7 @@
     </section>
   </div>
 
-  <footer class="app-footer">落石矢進度 <span id="app-version-footer">v8</span></footer>
+  <footer class="app-footer">落石矢進度 <span id="app-version-footer">v9</span></footer>
 
   <!-- Settings Modal -->
   <div id="settings-modal" class="modal hidden">

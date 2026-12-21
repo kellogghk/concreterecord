@@ -2,13 +2,14 @@
   'use strict';
 
   // App 版本：每次出新版，呢度同 sw.js 嘅 CACHE_NAME 一齊改（v1、v2、v3…）
-  const APP_VERSION = 'v8';
+  const APP_VERSION = 'v9';
 
   // ---------- State ----------
   let currentDate = formatDate(new Date());
   let data = loadAllData();
   let currentSlotId = null;
   let showPlantBreakdown = false;
+  let showReturnedDetail = false;
   let selectMode = false;
   let selectedTruckIds = new Set();
   let selectionSlotKey = '';
@@ -41,6 +42,7 @@
     selectionPanel: document.getElementById('selection-panel'),
     returnedBreakdown: document.getElementById('returned-breakdown'),
     returnedBreakdownList: document.getElementById('returned-breakdown-list'),
+    btnToggleReturned: document.getElementById('btn-toggle-returned'),
 
     // Inputs
     truckPlate: document.getElementById('truck-plate'),
@@ -552,17 +554,18 @@
       } else {
         const returnedVol = returned.reduce((sum, t) => sum + t.volume, 0);
         el.returnedBreakdown.style.display = 'block';
+        if (el.btnToggleReturned) el.btnToggleReturned.textContent = showReturnedDetail ? '收起詳細' : '睇詳細';
         el.returnedBreakdownList.innerHTML = `
           <div class="spec-row">
             <span class="spec-name">回廠總數</span>
             <span class="spec-amount" style="color:#EF9A9A;">${returnedVol.toFixed(1)} m³ <small>(${returned.length} 架)</small></span>
           </div>
-          ${groupTrucksBySpec(returned).map(g => `
+          ${!showReturnedDetail ? '' : groupTrucksBySpec(returned).map(g => `
           <div class="spec-row">
             <span class="spec-name">${escapeHtml(g.spec)}</span>
             <span class="spec-amount" style="color:#EF9A9A;">${g.volume.toFixed(1)} m³ <small>(${g.count} 架)</small></span>
           </div>`).join('')}
-          ${returned.map(t => {
+          ${!showReturnedDetail ? '' : returned.map(t => {
             const idx = slot.trucks.indexOf(t) + 1;
             return `<div class="spec-row">
               <span class="spec-name">#${idx} ${escapeHtml(t.plate || '無車牌')}${plantOfTruck(t) ? '（' + plantOfTruck(t) + '廠）' : ''}${t.spec ? ' ' + escapeHtml(t.spec) : ''}</span>
@@ -1671,6 +1674,10 @@
 
   if (el.btnTogglePlant) el.btnTogglePlant.addEventListener('click', () => {
     showPlantBreakdown = !showPlantBreakdown;
+    render();
+  });
+  if (el.btnToggleReturned) el.btnToggleReturned.addEventListener('click', () => {
+    showReturnedDetail = !showReturnedDetail;
     render();
   });
   if (el.btnSelectMode) el.btnSelectMode.addEventListener('click', () => {
