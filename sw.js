@@ -1,4 +1,4 @@
-const CACHE_NAME = 'concrete-pwa-v12'; // 同 app.js 嘅 APP_VERSION 一致
+const CACHE_NAME = 'concrete-pwa-v13'; // 同 app.js 嘅 APP_VERSION 一致
 const ASSETS = [
   './',
   './index.html',
@@ -34,7 +34,7 @@ self.addEventListener('fetch', (event) => {
       if (cached) return cached;
       return fetch(event.request).then((response) => {
         // OCR 引擎檔案第一次用先下載，之後存入 cache 離線用
-        if (response.ok && event.request.url.includes('/ocr/')) {
+        if (response.ok && /tesseract|worker.min.js|traineddata/.test(event.request.url)) {
           const copy = response.clone();
           caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
         }

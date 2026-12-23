@@ -2,7 +2,7 @@
   'use strict';
 
   // App 版本：每次出新版，呢度同 sw.js 嘅 CACHE_NAME 一齊改（v1、v2、v3…）
-  const APP_VERSION = 'v12';
+  const APP_VERSION = 'v13';
 
   // ---------- State ----------
   let currentDate = formatDate(new Date());
@@ -1300,7 +1300,7 @@
     if (ocrScriptLoaded || window.Tesseract) { ocrScriptLoaded = true; return Promise.resolve(true); }
     return new Promise(resolve => {
       const script = document.createElement('script');
-      script.src = 'ocr/tesseract.min.js';
+      script.src = 'tesseract.min.js';
       script.onload = () => { ocrScriptLoaded = true; resolve(true); };
       script.onerror = () => resolve(false);
       document.head.appendChild(script);
@@ -1309,23 +1309,23 @@
 
   async function recognizeDeliveryNote(bitmap, width, height) {
     if (!(await loadOcrScript()) || !window.Tesseract) {
-      throw new Error('辨認引擎主程式載入唔到（ocr/tesseract.min.js）');
+      throw new Error('辨認引擎主程式載入唔到（tesseract.min.js）');
     }
     if (!ocrWorker) {
       // 先檢查引擎檔案齊唔齊，缺邊個就講明邊個
-      for (const f of ['ocr/worker.min.js', 'ocr/chi_tra.traineddata.gz', 'ocr/eng.traineddata.gz']) {
+      for (const f of ['worker.min.js', 'chi_tra.traineddata.gz', 'eng.traineddata.gz']) {
         try {
           const head = await fetch(f, { method: 'HEAD' });
-          if (!head.ok) throw new Error(`搵唔到 ${f}（HTTP ${head.status}），請檢查 GitHub 有冇上載 ocr 資料夾`);
+          if (!head.ok) throw new Error(`搵唔到 ${f}（HTTP ${head.status}），請檢查 GitHub 有冇上載齊所有檔案`);
         } catch (e) {
           if (e.message && e.message.includes('搵唔到')) throw e;
           // HEAD 唔支援就照試載入
         }
       }
       ocrWorker = await window.Tesseract.createWorker(['chi_tra', 'eng'], 1, {
-        workerPath: 'ocr/worker.min.js',
-        corePath: 'ocr',
-        langPath: 'ocr',
+        workerPath: 'worker.min.js',
+        corePath: '.',
+        langPath: '.',
         gzip: true,
         logger: (m) => {
           if (el.photoCancelText && m && m.status) {
@@ -1566,7 +1566,7 @@
       if (qrPhotoCancelled) { showToast('✕ 已取消相片讀取'); return; }
       const ocrFailure = failureDetails.find(f => f.error === 'ocr');
       if (ocrFailure) {
-        alert(`收貨單辨認引擎出問題：\n\n${ocrFailure.message}\n\n請確認 GitHub 已上載成個 ocr 資料夾（6 個檔案），再重新整理頁面試一次。`);
+        alert(`收貨單辨認引擎出問題：\n\n${ocrFailure.message}\n\n請確認 GitHub 已上載齊所有檔案（包括 tesseract、worker、core 同兩個 traineddata 檔案），再重新整理頁面試一次。`);
       } else if (failures.includes('loadfail')) {
         alert('相片入面讀唔到 QR Code，而且強力解碼器載入唔到。\n\n請檢查 GitHub 有冇上載 zxing-reader.js 同 zxing_reader.wasm 兩個檔案，缺一不可。\n\n暫時可以改用鏡頭掃描。');
       } else if (failures.includes('timeout')) {
