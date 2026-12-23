@@ -1,4 +1,4 @@
-const CACHE_NAME = 'concrete-pwa-v9'; // 同 app.js 嘅 APP_VERSION 一致
+const CACHE_NAME = 'concrete-pwa-v10'; // 同 app.js 嘅 APP_VERSION 一致
 const ASSETS = [
   './',
   './index.html',
@@ -31,7 +31,15 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('fetch', (event) => {
   event.respondWith(
     caches.match(event.request).then((cached) => {
-      return cached || fetch(event.request);
+      if (cached) return cached;
+      return fetch(event.request).then((response) => {
+        // OCR 引擎檔案第一次用先下載，之後存入 cache 離線用
+        if (response.ok && event.request.url.includes('/ocr/')) {
+          const copy = response.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
+        }
+        return response;
+      });
     })
   );
 });

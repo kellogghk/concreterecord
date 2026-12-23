@@ -17,7 +17,7 @@
     <!-- Header -->
     <header class="header">
       <div class="header-top">
-        <h1>落石矢進度 <span class="app-version" id="app-version">v9</span></h1>
+        <h1>落石矢進度 <span class="app-version" id="app-version">v10</span></h1>
         <div class="header-actions">
           <button id="btn-report" class="icon-btn" title="生成報表">📋</button>
           <button id="btn-export-csv" class="icon-btn" title="匯出 Excel (CSV)">📊</button>
@@ -110,8 +110,8 @@
       <!-- QR Code 掃描 -->
       <div class="qr-actions">
         <button id="btn-scan-qr" class="qr-btn qr-btn-primary" type="button">📷 掃 QR Code</button>
-        <button id="btn-photo-qr" class="qr-btn" type="button">🖼️ 相片讀取</button>
-        <input type="file" id="qr-photo-input" accept="image/*" hidden />
+        <label id="btn-photo-qr" class="qr-btn" for="qr-photo-input">🖼️ 相片讀取</label>
+        <input type="file" id="qr-photo-input" accept="image/*" multiple class="visually-hidden-input" />
       </div>
       <p class="qr-hint">掃送貨單 QR Code 後會自動加入車牌、立方數同加英泥時間；重複送貨單會先警告，唔會重複加入。</p>
       
@@ -171,10 +171,12 @@
         <h2>車次記錄</h2>
         <div>
           <button id="btn-select-mode" class="text-btn" type="button">🧮 揀車計數</button>
+          <button id="btn-sort-mode" class="text-btn" type="button">↕️ 排序</button>
           <button id="btn-clear-day" class="text-btn danger">清空此槽</button>
         </div>
       </div>
       <div id="selection-panel" class="selection-panel" style="display: none;"></div>
+      <div id="sort-panel" class="selection-panel" style="display: none;"></div>
       <div id="truck-list" class="truck-list">
         <!-- trucks will be rendered here -->
       </div>
@@ -184,7 +186,7 @@
     </section>
   </div>
 
-  <footer class="app-footer">落石矢進度 <span id="app-version-footer">v9</span></footer>
+  <footer class="app-footer">落石矢進度 <span id="app-version-footer">v10</span></footer>
 
   <!-- Settings Modal -->
   <div id="settings-modal" class="modal hidden">
@@ -260,6 +262,15 @@
           </div>
         </div>
         <div class="form-group">
+          <label for="edit-plant">廠別</label>
+          <select id="edit-plant">
+            <option value="">自動（跟單號：G 青衣／T 大埔）</option>
+            <option value="青衣">青衣廠</option>
+            <option value="大埔">大埔廠</option>
+            <option value="none">未註明廠</option>
+          </select>
+        </div>
+        <div class="form-group">
           <label for="edit-spec">石矢規格</label>
           <input type="text" id="edit-spec" />
         </div>
@@ -331,13 +342,17 @@
       </div>
       <p class="hint" id="camera-status">將 QR Code 放喺框中央，盡量填滿個框，讀到會自動加入記錄。</p>
       <div class="modal-footer">
-        <button id="btn-camera-photo" class="primary-btn" style="background: var(--surface2);">改用相片讀取</button>
+        <label id="btn-camera-photo" class="primary-btn" for="qr-photo-input" style="background: var(--surface2); display: inline-flex; align-items: center; justify-content: center; cursor: pointer;">改用相片讀取</label>
       </div>
     </div>
   </div>
 
   <!-- Toast Message -->
   <div id="toast" class="toast">✅ 已成功加入記錄</div>
+  <div id="photo-cancel-bar" class="photo-cancel-bar" style="display: none;">
+    <span id="photo-cancel-text">🔍 讀緊相片 QR Code…</span>
+    <button id="btn-cancel-photo" type="button">✕ 取消</button>
+  </div>
 
   <script src="jsqr.js"></script>
   <script src="zxing-reader.js"></script>

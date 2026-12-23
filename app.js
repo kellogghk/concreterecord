@@ -2,7 +2,7 @@
   'use strict';
 
   // App 版本：每次出新版，呢度同 sw.js 嘅 CACHE_NAME 一齊改（v1、v2、v3…）
-  const APP_VERSION = 'v9';
+  const APP_VERSION = 'v10';
 
   // ---------- State ----------
   let currentDate = formatDate(new Date());
@@ -11,6 +11,7 @@
   let showPlantBreakdown = false;
   let showReturnedDetail = false;
   let selectMode = false;
+  let sortMode = false;
   let selectedTruckIds = new Set();
   let selectionSlotKey = '';
 
@@ -40,6 +41,8 @@
     btnTogglePlant: document.getElementById('btn-toggle-plant'),
     btnSelectMode: document.getElementById('btn-select-mode'),
     selectionPanel: document.getElementById('selection-panel'),
+    btnSortMode: document.getElementById('btn-sort-mode'),
+    sortPanel: document.getElementById('sort-panel'),
     returnedBreakdown: document.getElementById('returned-breakdown'),
     returnedBreakdownList: document.getElementById('returned-breakdown-list'),
     btnToggleReturned: document.getElementById('btn-toggle-returned'),
@@ -87,6 +90,7 @@
     editSlump: document.getElementById('edit-slump'),
     editRemark: document.getElementById('edit-remark'),
     editSpec: document.getElementById('edit-spec'),
+    editPlant: document.getElementById('edit-plant'),
     btnSaveEdit: document.getElementById('btn-save-edit'),
 
     // Report Modal
@@ -119,6 +123,9 @@
 
     // Toast
     toast: document.getElementById('toast'),
+    photoCancelBar: document.getElementById('photo-cancel-bar'),
+    photoCancelText: document.getElementById('photo-cancel-text'),
+    btnCancelPhoto: document.getElementById('btn-cancel-photo'),
   };
 
   // ---------- Helpers ----------
@@ -255,6 +262,7 @@
         if (t.source === undefined) t.source = '';
         if (t.returned === undefined) t.returned = false;
         if (t.returnedTime === undefined) t.returnedTime = null;
+        if (t.plant === undefined) t.plant = '';
       });
     });
 
@@ -312,12 +320,14 @@
   }
   window.__groupTrucksBySpec = groupTrucksBySpec;
 
-  // 送貨單編號開頭分廠：TA = 大埔廠，GA = 青衣廠
+  // 送貨單編號第一個字分廠：T = 大埔廠，G = 青衣廠
+  // 修改記錄入面手動揀咗廠別就以手動為準（t.plant），揀「自動」就跟單號
   function plantOfTruck(t) {
+    if (t && t.plant) return t.plant === 'none' ? '' : t.plant;
     let note = String((t && t.deliveryNote) || '').trim().toUpperCase();
     if (!note && t && t.qrRaw) note = String(t.qrRaw).trim().split('\n')[0].trim().toUpperCase();
-    if (note.startsWith('TA')) return '大埔';
-    if (note.startsWith('GA')) return '青衣';
+    if (note.startsWith('T')) return '大埔';
+    if (note.startsWith('G')) return '青衣';
     return '';
   }
   window.__plantOfTruck = plantOfTruck;
@@ -363,99 +373,66 @@
     return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
   }
 
-  // 預算完成時間：
-  // 有預定開槽時間就用「開槽至而家平均每小時完成幾多架車」計；
-  // 未設定開槽時間就用返最近 1 小時入場至離開時間估算。
+  // 預算完成時間：淨係用完成時間計。
+  // 睇最近完成嘅車相隔幾耐，計平均每小時完成幾多架，
+  // 再用仲有幾多架要完成嚟推算。唔理每架車幾點入場、用咗幾耐。
   function computeEtaEstimate(slot, remainingVol, neededTrucks, referenceMs, dateStr) {
     const trucks = activeTrucks(slot && slot.trucks);
-    const completed = trucks
-      .filter(t => t.completedTime && t.time)
+    const completedMsList = trucks
+      .filter(t => t.completedTime)
       .map(t => {
-        const arrivalMs = dateTimeMs(dateStr, t.time);
-        let completedMs = dateTimeMs(dateStr, t.completedTime);
-        if (arrivalMs !== null && completedMs !== null && completedMs < arrivalMs) completedMs += 24 * 60 * 60 * 1000;
-        return { truck: t, arrivalMs, completedMs, durationMins: (completedMs - arrivalMs) / 60000 };
+        let ms = dateTimeMs(dateStr, t.completedTime);
+        if (ms !== null && ms < referenceMs - 12 * 60 * 60000) ms += 24 * 60 * 60 * 1000; // 跨午夜完成
+        if (ms !== null && ms > referenceMs + 12 * 60 * 60000) ms -= 24 * 60 * 60 * 1000;
+        return ms;
       })
-      .filter(x => x.arrivalMs !== null && x.completedMs !== null && x.durationMins > 0 && x.durationMins <= 12 * 60)
-      .sort((a, b) => a.completedMs - b.completedMs);
+      .filter(ms => ms !== null)
+      .sort((a, b) => a - b);
 
-    const incomplete = trucks.filter(t => !t.completedTime && t.time);
-
-    // 方法一：開槽時間至而家，平均每小時完成車數
-    if (slot && slot.startTime) {
-      let startMs = dateTimeMs(dateStr, slot.startTime);
-      if (startMs !== null && startMs > referenceMs && startMs - referenceMs > 12 * 60 * 60000) {
-        startMs -= 24 * 60 * 60 * 1000; // 開槽時間係尋晚，跨午夜
-      }
-      const elapsedMins = startMs !== null ? (referenceMs - startMs) / 60000 : 0;
-      if (completed.length > 0 && elapsedMins >= 15) {
-        const ratePerHour = completed.length / (elapsedMins / 60);
-        const remainingToComplete = incomplete.length + Math.max(0, neededTrucks || 0);
-        const durationMins = ratePerHour > 0 ? remainingToComplete / ratePerHour * 60 : 0;
-        const finishMs = referenceMs + durationMins * 60000;
-        return {
-          ok: true,
-          method: 'rate',
-          durationMins,
-          finishMs,
-          finishTime: formatClock(finishMs),
-          ratePerHour,
-          completedCount: completed.length,
-          elapsedMins,
-          startTime: slot.startTime,
-          remainingToComplete,
-          incompleteCount: incomplete.length
-        };
-      }
-      if (completed.length === 0) {
-        return { ok: false, reason: 'no-completed', sampleCount: 0, incompleteCount: incomplete.length, startTime: slot.startTime };
-      }
-      // 開槽未夠 15 分鐘，平均數唔穩定，跌落方法二
+    const incomplete = trucks.filter(t => !t.completedTime);
+    if (completedMsList.length < 2) {
+      return { ok: false, reason: 'need-two-completed', sampleCount: completedMsList.length, incompleteCount: incomplete.length };
     }
 
-    if (completed.length === 0) {
-      return { ok: false, reason: 'no-completed', sampleCount: 0, incompleteCount: incomplete.length };
+    // 用最近 2 小時完成嘅車計而家嘅速度；唔夠 2 架就用最後最多 6 架
+    let sample = completedMsList.filter(ms => ms > referenceMs - 2 * 60 * 60000 && ms <= referenceMs + 5 * 60000);
+    if (sample.length < 2) sample = completedMsList.slice(-6);
+
+    const spanMins = (sample[sample.length - 1] - sample[0]) / 60000;
+    const gapMins = spanMins / (sample.length - 1);
+    if (!(gapMins > 0)) {
+      return { ok: false, reason: 'need-two-completed', sampleCount: sample.length, incompleteCount: incomplete.length };
     }
-
-    let anchorMs = referenceMs;
-    let recent = completed.filter(x => x.completedMs > anchorMs - 60 * 60000 && x.completedMs <= anchorMs + 5 * 60000);
-    let windowLabel = '最近1小時';
-    if (recent.length === 0) {
-      // 唔係即時睇緊（例如翻查舊日期），用最後完成時間向前 1 小時
-      anchorMs = completed[completed.length - 1].completedMs;
-      recent = completed.filter(x => x.completedMs > anchorMs - 60 * 60000 && x.completedMs <= anchorMs);
-      windowLabel = '最後完成前1小時';
-    }
-    if (recent.length === 0) recent = [completed[completed.length - 1]];
-
-    const avgMins = recent.reduce((sum, x) => sum + x.durationMins, 0) / recent.length;
-
-    // 已經入場、未完成嘅車，仲要幾耐先離開（用平均時間扣已等時間）
-    let currentRemainingMins = 0;
-    incomplete.forEach(t => {
-      const arrivalMs = dateTimeMs(dateStr, t.time);
-      if (arrivalMs === null) return;
-      const elapsedMins = Math.max(0, (referenceMs - arrivalMs) / 60000);
-      // 如果入場時間係未來（翻查舊資料），唔好亂計
-      if (elapsedMins > 12 * 60) return;
-      currentRemainingMins = Math.max(currentRemainingMins, Math.max(0, avgMins - elapsedMins));
-    });
-
-    const durationMins = currentRemainingMins + avgMins * Math.max(0, neededTrucks || 0);
-    const finishMs = Math.max(referenceMs, anchorMs) + durationMins * 60000;
+    const ratePerHour = 60 / gapMins;
+    const remainingToComplete = incomplete.length + Math.max(0, neededTrucks || 0);
+    const durationMins = remainingToComplete * gapMins;
+    const finishMs = referenceMs + durationMins * 60000;
     return {
       ok: true,
+      method: 'completion-rate',
       durationMins,
       finishMs,
       finishTime: formatClock(finishMs),
-      sampleCount: recent.length,
-      avgMins,
-      currentRemainingMins,
-      incompleteCount: incomplete.length,
-      windowLabel
+      ratePerHour,
+      gapMins,
+      sampleCount: sample.length,
+      remainingToComplete,
+      incompleteCount: incomplete.length
     };
   }
   window.__computeEtaEstimate = computeEtaEstimate;
+
+  // 車次排序：跟到達時間，相同就對完成時間（未完成排後）
+  function truckSortKey(t) {
+    return `${t.time || '99:99'}|${t.completedTime || '99:99'}`;
+  }
+  function sortSlotTrucksByTime(slot) {
+    slot.trucks = slot.trucks
+      .map((t, i) => ({ t, i }))
+      .sort((a, b) => truckSortKey(a.t).localeCompare(truckSortKey(b.t)) || a.i - b.i)
+      .map(x => x.t);
+  }
+  window.__sortSlotTrucksByTime = sortSlotTrucksByTime;
 
   // ---------- Render ----------
   function render() {
@@ -613,6 +590,33 @@
       }
     }
 
+    if (el.btnSortMode) el.btnSortMode.textContent = sortMode ? '✕ 退出排序' : '↕️ 排序';
+    if (el.sortPanel) {
+      if (!sortMode) {
+        el.sortPanel.style.display = 'none';
+        el.sortPanel.innerHTML = '';
+      } else {
+        el.sortPanel.style.display = 'block';
+        el.sortPanel.innerHTML = `
+          <div class="sel-total">↕️ 排序模式</div>
+          <div style="font-size:0.85rem;color:var(--text-dim);">用每架車下面嘅「提前／推後」調整車次序號。排序模式入面其他掣會收起，唔怕誤撳。</div>
+          <div class="sel-actions">
+            <button class="btn-action" id="btn-sort-by-time" type="button">按到達時間自動排</button>
+            <button class="btn-action" id="btn-sort-done" type="button">完成排序</button>
+          </div>`;
+        const btnByTime = document.getElementById('btn-sort-by-time');
+        const btnSortDone = document.getElementById('btn-sort-done');
+        if (btnByTime) btnByTime.onclick = () => {
+          if (!confirm('確定按到達時間重新排序所有車次？\n\n到達時間相同就對完成時間。')) return;
+          sortSlotTrucksByTime(slot);
+          saveAllData();
+          render();
+          showToast('✅ 已按到達時間排序');
+        };
+        if (btnSortDone) btnSortDone.onclick = () => { sortMode = false; render(); };
+      }
+    }
+
     const trucks = [...slot.trucks].reverse();
     el.truckList.innerHTML = '';
 
@@ -658,6 +662,10 @@
             </div>
           </div>
           <div class="action-btns">
+            ${sortMode ? `
+              <button class="btn-action btn-move-earlier" data-id="${t.id}" ${realIndex === 1 ? 'disabled style="opacity:0.35;"' : ''}>⬆️ 提前</button>
+              <button class="btn-action btn-move-later" data-id="${t.id}" ${realIndex === slot.trucks.length ? 'disabled style="opacity:0.35;"' : ''}>⬇️ 推後</button>
+            ` : `
             ${t.returned
               ? `<button class="btn-action btn-unreturn" data-id="${t.id}">↩️ 取消回廠</button>`
               : isDone
@@ -666,6 +674,7 @@
                    <button class="btn-action btn-return" data-id="${t.id}">🏭 全車回廠</button>`}
             <button class="btn-action btn-edit" data-id="${t.id}">✏️ 改</button>
             <button class="btn-delete" data-id="${t.id}">🗑️ 刪</button>
+            `}
           </div>
         `;
         el.truckList.appendChild(item);
@@ -690,21 +699,14 @@
     if (!estimate.ok) {
       el.etaDuration.textContent = '未有足夠數據';
       el.etaFinishTime.textContent = '--:--';
-      if (el.etaDetail) el.etaDetail.textContent = slot.startTime
-        ? `預定開槽 ${slot.startTime}，要有一架車標記完成，先可以計平均每小時落幾多車。`
-        : '喺槽設定入預定開槽時間，就可以按平均每小時完成車數估算；或者等一架車標記完成，用最近1小時時間估算。';
+      if (el.etaDetail) el.etaDetail.textContent = '要有兩架車標記完成，先可以用完成時間計平均每小時完成幾多架。';
       return;
     }
     el.etaDuration.textContent = formatDuration(estimate.durationMins);
     el.etaFinishTime.textContent = estimate.finishTime;
     if (el.etaDetail) {
-      if (estimate.method === 'rate') {
-        el.etaDetail.textContent = `由預定開槽 ${estimate.startTime} 至而家 ${formatDuration(estimate.elapsedMins)}，完成咗 ${estimate.completedCount} 架，平均每小時 ${estimate.ratePerHour.toFixed(1)} 架；仲有 ${estimate.remainingToComplete} 架要完成` +
-          (estimate.incompleteCount > 0 ? `（包括已入場未完成 ${estimate.incompleteCount} 架）` : '') + '。';
-      } else {
-        el.etaDetail.textContent = `根據${estimate.windowLabel} ${estimate.sampleCount} 架完成車，平均每車入場至離開 ${Math.round(estimate.avgMins)} 分鐘估算` +
-          (estimate.incompleteCount > 0 ? `，包括而家未完成嘅 ${estimate.incompleteCount} 架` : '') + '。喺槽設定入預定開槽時間，估算會再準啲。';
-      }
+      el.etaDetail.textContent = `根據最近 ${estimate.sampleCount} 架完成時間，平均每 ${Math.round(estimate.gapMins)} 分鐘完成一架，即每小時 ${estimate.ratePerHour.toFixed(1)} 架；仲有 ${estimate.remainingToComplete} 架要完成` +
+        (estimate.incompleteCount > 0 ? `（包括已入場未完成 ${estimate.incompleteCount} 架）` : '') + '。';
     }
   }
 
@@ -812,6 +814,18 @@
     showToast(`↩️ #${index} ${truck.plate || ''} 已取消回廠`);
   }
 
+  function moveTruck(id, direction) {
+    const slot = getCurrentSlot();
+    const index = slot.trucks.findIndex(t => t.id === id);
+    const target = index + direction;
+    if (index < 0 || target < 0 || target >= slot.trucks.length) return;
+    const tmp = slot.trucks[index];
+    slot.trucks[index] = slot.trucks[target];
+    slot.trucks[target] = tmp;
+    saveAllData();
+    render();
+  }
+
   function deleteTruck(id) {
     if (!confirm('確定刪除呢架車嘅記錄？')) return;
     const slot = getCurrentSlot();
@@ -902,8 +916,9 @@
   // 方便日後測試解析格式
   window.__parseQrPayload = parseQrPayload;
 
-  function addTruckFromQr(parsed) {
-    if (parsed.date && parsed.date !== currentDate) {
+  function addTruckFromQr(parsed, opts) {
+    opts = opts || {};
+    if (!opts.skipDateCheck && parsed.date && parsed.date !== currentDate) {
       const ok = confirm(`QR Code 日期係 ${parsed.date}，同而家揀緊嘅 ${currentDate} 唔同。\n\n係咪轉去 ${parsed.date} 加入呢架車？`);
       if (!ok) return false;
       currentDate = parsed.date;
@@ -914,7 +929,7 @@
       for (const slot of day.slots) {
         const existing = slot.trucks.find(t => (t.deliveryNote || '').toUpperCase() === parsed.deliveryNote.toUpperCase());
         if (existing) {
-          alert(`呢張送貨單 ${parsed.deliveryNote} 已經加入咗喺「${slot.name}」，唔會重複加入。`);
+          if (!opts.silent) alert(`呢張送貨單 ${parsed.deliveryNote} 已經加入咗喺「${slot.name}」，唔會重複加入。`);
           render();
           return false;
         }
@@ -936,8 +951,8 @@
       plate: parsed.plate,
       volume: parsed.volume,
       mixTime: parsed.mixTime || '',
-      time: nowTimeString(),
-      completedTime: null,
+      time: parsed.arrivalTime || nowTimeString(),
+      completedTime: parsed.completedTime || null,
       bodyNumber,
       slump,
       remark,
@@ -945,7 +960,7 @@
       deliveryNote: parsed.deliveryNote || '',
       cumulativeVolume: parsed.cumulativeVolume,
       productCode: parsed.productCode || '',
-      source: 'qr',
+      source: parsed.source || 'qr',
       qrRaw: parsed.raw
     });
 
@@ -960,7 +975,9 @@
     el.truckTime.value = nowTimeString();
     render();
     if (navigator.vibrate) navigator.vibrate(100);
-    showToast(`✅ QR 已加入 ${parsed.plate} (${parsed.volume} m³)`);
+    if (!opts.silent) showToast(parsed.source === 'ocr'
+      ? `✅ 收貨單已加入 ${parsed.plate} (${parsed.volume} m³)`
+      : `✅ QR 已加入 ${parsed.plate} (${parsed.volume} m³)`);
     return true;
   }
 
@@ -1042,6 +1059,8 @@
       prepareZxing(); // 預先載入強力解碼器，唔使等第一次掃先載
       const canvas = document.createElement('canvas');
       const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      const smallCanvas = document.createElement('canvas');
+      const scanStartedAt = Date.now();
       let frameCount = 0;
       let darkHintShown = false;
       // 原生 BarcodeDetector（支援嘅裝置用硬件加速，最快）
@@ -1059,6 +1078,12 @@
 
       const scanFrame = () => {
         if (!qrScanning) return;
+        // 安全上限：掃足 90 秒都讀唔到就自動停鏡頭，避免長時間高負載發熱
+        if (Date.now() - scanStartedAt > 90000) {
+          stopCameraScan();
+          showToast('⏱️ 掃描咗 90 秒都讀唔到，鏡頭已自動停。撳多次再掃，或者改用相片讀取。');
+          return;
+        }
         try {
           if (el.qrVideo.readyState >= 2 && el.qrVideo.videoWidth > 0) {
             frameCount += 1;
@@ -1075,7 +1100,7 @@
             // 輪流用唔同掃法，兼顧大 QR、細 QR、唔夠光同螢幕紋：
             // 0 全畫面、1 中央放大、2 中央再放大、3 加強對比、4 縮細再放大去紋
             const mode = frameCount % 5;
-            let sx = 0, sy = 0, cropW = vw, cropH = vh, targetW = 1600;
+            let sx = 0, sy = 0, cropW = vw, cropH = vh, targetW = 1280;
             if (mode === 1) {
               cropW = Math.round(vw * 0.6); cropH = Math.round(vh * 0.6);
               sx = Math.round((vw - cropW) / 2); sy = Math.round((vh - cropH) / 2);
@@ -1090,7 +1115,7 @@
             canvas.height = Math.max(1, Math.round(cropH * scale));
             if (mode === 4) {
               // 先縮到細尺寸再放大，螢幕斜紋（moiré）會被平均走
-              const small = document.createElement('canvas');
+              const small = smallCanvas;
               small.width = 400;
               small.height = Math.max(1, Math.round(400 * cropH / cropW));
               const sctx = small.getContext('2d');
@@ -1111,10 +1136,11 @@
             const code = jsQR(imageData.data, imageData.width, imageData.height, { inversionAttempts: 'attemptBoth' });
             if (code && code.data && finishScan(code.data)) return;
 
-            // 強力解碼器每格都試（忙緊就跳過，唔排隊），反光/低對比/細 QR 靠佢
-            if (!qrStrongBusy) {
+            // 強力解碼器每 4 格先試一次（忙緊就跳過，唔排隊），
+            // 反光/低對比/細 QR 靠佢，但唔好每格都跑，減低 CPU 同發熱
+            if (!qrStrongBusy && frameCount % 4 === 0) {
               qrStrongBusy = true;
-              decodeQrWithZxing(imageData).then(strongText => {
+              decodeQrWithZxing(imageData, true).then(strongText => {
                 qrStrongBusy = false;
                 if (strongText) finishScan(strongText);
               }).catch(() => { qrStrongBusy = false; });
@@ -1139,7 +1165,7 @@
             }
           }
         } catch (e) { /* 繼續下一格 */ }
-        qrScanTimer = setTimeout(scanFrame, 50);
+        qrScanTimer = setTimeout(scanFrame, 120);
       };
       scanFrame();
     } catch (e) {
@@ -1175,14 +1201,14 @@
 
   let zxingLoadOk = false;
   let zxingLoadFailed = false;
-  async function decodeQrWithZxing(imageData) {
+  async function decodeQrWithZxing(imageData, lightMode) {
     if (!prepareZxing() || typeof window.ZXingWASM.readBarcodes !== 'function') { zxingLoadFailed = true; return null; }
     try {
       const results = await window.ZXingWASM.readBarcodes(imageData, {
         formats: ['QRCode'],
-        tryHarder: true,
+        tryHarder: !lightMode,
         tryRotate: true,
-        tryInvert: true,
+        tryInvert: !lightMode,
         tryDownscale: true,
         maxNumberOfSymbols: 1
       });
@@ -1225,13 +1251,113 @@
     return canvas;
   }
 
-  async function handleQrPhoto(file) {
-    if (!file) return;
-    if (typeof jsQR !== 'function') {
-      alert('QR 解碼庫載入唔到，請重新整理頁面再試。');
-      return;
+  // ---------- 收貨單截圖 OCR ----------
+  // 版面固定：最頂橙色欄係車牌，下面逐行標籤加數值。
+  function parseDeliveryNoteOcr(text, plateText) {
+    const flat = String(text || '').replace(/\s+/g, '');
+    const pick = (re) => { const m = flat.match(re); return m ? m[1] : ''; };
+    const plateMatch = String(plateText || '').toUpperCase().match(/\b[A-Z]{1,2}\d{3,4}\b/);
+    const deliveryNote = pick(/送貨單編號([GT][A-Z]\d{6,8})/i).toUpperCase();
+    const dateRaw = pick(/送貨日期(\d{1,2}\/\d{1,2}\/\d{4})/);
+    let spec = pick(/混凝土級別(D\d+\/\d+\/\d+(?:PFA\+?Krystaline|PFA)?)/i);
+    if (spec) {
+      spec = spec.replace(/PFA\+?Krystaline/i, 'PFA + Krystaline').replace(/PFA$/i, 'PFA');
+      spec = spec.replace(/^(D\d+\/\d+\/\d+)(PFA)/i, '$1 $2');
     }
-    showToast('🔍 讀緊相片 QR Code…');
+    const volume = parseFloat(pick(/此載數量(\d+(?:\.\d+)?)/));
+    const cumulative = parseFloat(pick(/累計送貨數量(\d+(?:\.\d+)?)/));
+    const timeOf = (label) => {
+      const m = flat.match(new RegExp(label + '(\\d{1,2}:\\d{2})'));
+      return m ? m[1].padStart(5, '0') : '';
+    };
+    let date = '';
+    if (dateRaw) {
+      const [d, m, y] = dateRaw.split('/');
+      date = `${y}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`;
+    }
+    if (!plateMatch || !deliveryNote || !(volume > 0)) return null;
+    return {
+      plate: plateMatch[0],
+      deliveryNote,
+      date,
+      spec,
+      mixTime: timeOf('加英泥時間'),
+      volume,
+      cumulativeVolume: isNaN(cumulative) ? null : cumulative,
+      arrivalTime: timeOf('到地盤時間'),
+      completedTime: timeOf('落貨完畢時間') || null,
+      productCode: '',
+      source: 'ocr',
+      raw: String(text || '')
+    };
+  }
+  window.__parseDeliveryNoteOcr = parseDeliveryNoteOcr;
+
+  let ocrWorker = null;
+  let ocrScriptLoaded = false;
+  function loadOcrScript() {
+    if (ocrScriptLoaded || window.Tesseract) { ocrScriptLoaded = true; return Promise.resolve(true); }
+    return new Promise(resolve => {
+      const script = document.createElement('script');
+      script.src = 'ocr/tesseract.min.js';
+      script.onload = () => { ocrScriptLoaded = true; resolve(true); };
+      script.onerror = () => resolve(false);
+      document.head.appendChild(script);
+    });
+  }
+
+  async function recognizeDeliveryNote(bitmap, width, height) {
+    if (!(await loadOcrScript()) || !window.Tesseract) return null;
+    if (!ocrWorker) {
+      ocrWorker = await window.Tesseract.createWorker(['chi_tra', 'eng'], 1, {
+        workerPath: 'ocr/worker.min.js',
+        corePath: 'ocr',
+        langPath: 'ocr',
+        gzip: true
+      });
+    }
+    // 主圖縮到闊 1200px 內
+    const mainScale = Math.min(1, 1200 / width);
+    const main = document.createElement('canvas');
+    main.width = Math.round(width * mainScale);
+    main.height = Math.round(height * mainScale);
+    main.getContext('2d').drawImage(bitmap, 0, 0, main.width, main.height);
+    const { data } = await ocrWorker.recognize(main);
+    if (qrPhotoCancelled) return null;
+    // 車牌喺最頂橙色欄，白字橙底：裁頂部、反白做黑字白底再認
+    const plateCanvas = document.createElement('canvas');
+    const cropY = Math.round(height * 0.03);
+    const cropH = Math.round(height * 0.095);
+    plateCanvas.width = width;
+    plateCanvas.height = cropH;
+    const pctx = plateCanvas.getContext('2d', { willReadFrequently: true });
+    pctx.drawImage(bitmap, 0, cropY, width, cropH, 0, 0, width, cropH);
+    const img = pctx.getImageData(0, 0, width, cropH);
+    for (let i = 0; i < img.data.length; i += 4) {
+      const v = img.data[i] > 170 && img.data[i + 1] > 170 && img.data[i + 2] > 170 ? 0 : 255;
+      img.data[i] = img.data[i + 1] = img.data[i + 2] = v;
+      img.data[i + 3] = 255;
+    }
+    pctx.putImageData(img, 0, 0);
+    await ocrWorker.setParameters({
+      tessedit_pageseg_mode: '11',
+      tessedit_char_whitelist: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'
+    });
+    const plateResult = await ocrWorker.recognize(plateCanvas);
+    await ocrWorker.setParameters({
+      tessedit_pageseg_mode: '3',
+      tessedit_char_whitelist: ''
+    });
+    return parseDeliveryNoteOcr(data.text, plateResult.data.text);
+  }
+
+  let qrPhotoBusy = false;
+  let qrPhotoCancelled = false;
+  // 讀一張相（QR 或收貨單 OCR），成功回傳 parsed，失敗回傳 { error }
+  async function decodeOnePhoto(file, labelPrefix) {
+    const photoStartedAt = Date.now();
+    const photoTimedOut = () => Date.now() - photoStartedAt > 60000;
+    const photoStopped = () => qrPhotoCancelled || photoTimedOut();
     let bitmap = null;
     let objectUrl = null;
     try {
@@ -1245,6 +1371,16 @@
           img.onerror = reject;
           img.src = objectUrl;
         });
+      }
+      // 超大相先縮到長邊 2600px，減低記憶體同解碼負載
+      if (Math.max(bitmap.width, bitmap.height) > 2600) {
+        const shrink = 2600 / Math.max(bitmap.width, bitmap.height);
+        const shrunk = document.createElement('canvas');
+        shrunk.width = Math.round(bitmap.width * shrink);
+        shrunk.height = Math.round(bitmap.height * shrink);
+        shrunk.getContext('2d').drawImage(bitmap, 0, 0, shrunk.width, shrunk.height);
+        if (bitmap.close) bitmap.close();
+        bitmap = shrunk;
       }
       const width = bitmap.width;
       const height = bitmap.height;
@@ -1266,22 +1402,34 @@
         .filter(size => size < longEdge);
       fullSizes.unshift(Math.min(longEdge, 2000));
       for (const size of [...new Set(fullSizes)]) {
+        if (photoStopped()) break;
         const scale = size / longEdge;
         text = await decodeQrCanvasStrong(makeCanvas(0, 0, width, height, scale));
-        if (text) { handleQrText(text); return; }
+        if (text) { const parsed = parseQrPayload(text); if (parsed && parsed.plate && parsed.volume > 0) return { parsed }; }
       }
+      // 1a) 全張讀唔到 QR，試下係咪收貨單截圖，用 OCR 讀文字
+      if (!photoStopped()) {
+        try {
+          if (el.photoCancelText) el.photoCancelText.textContent = `${labelPrefix}🔍 試下用文字辨認讀收貨單…（第一次要載入辨認引擎）`;
+          const ocrParsed = await recognizeDeliveryNote(bitmap, width, height);
+          if (ocrParsed && !qrPhotoCancelled) return { parsed: ocrParsed };
+        } catch (e) { /* OCR 失敗就繼續 QR 搜尋 */ }
+      }
+
       // 1b) 加強對比（灰階拉闊）全張再試兩個尺寸
       for (const size of [1400, 1000]) {
+        if (photoStopped()) break;
         if (size >= longEdge) continue;
         const scale = size / longEdge;
         const canvas = enhanceCanvasContrast(makeCanvas(0, 0, width, height, scale));
         text = await decodeQrCanvasStrong(canvas);
-        if (text) { handleQrText(text); return; }
+        if (text) { const parsed = parseQrPayload(text); if (parsed && parsed.plate && parsed.volume > 0) return { parsed }; }
       }
 
       // 1c) 去螢幕紋：先縮到細尺寸再放大，斜紋會被平均走
       //     （2026-12-21 實測：有紋相縮到 400px 再放大即讀到）
       for (const smallEdge of [500, 420, 350]) {
+        if (photoStopped()) break;
         if (smallEdge >= longEdge) continue;
         const smallScale = smallEdge / longEdge;
         const small = makeCanvas(0, 0, width, height, smallScale);
@@ -1294,7 +1442,7 @@
         ctx.imageSmoothingQuality = 'high';
         ctx.drawImage(small, 0, 0, canvas.width, canvas.height);
         text = await decodeQrCanvasStrong(canvas);
-        if (text) { handleQrText(text); return; }
+        if (text) { const parsed = parseQrPayload(text); if (parsed && parsed.plate && parsed.volume > 0) return { parsed }; }
       }
 
       // 2) 自動放大分區搜尋：將相切成重疊嘅正方形區塊逐格放大掃，
@@ -1318,40 +1466,120 @@
         }
       }
       tiles.sort((a, b) => a.dist - b.dist);
+      // 上限 72 格，避免讀唔到嘅相無限期燒 CPU
+      if (tiles.length > 72) tiles.length = 72;
 
       for (let i = 0; i < tiles.length; i++) {
+        if (photoStopped()) break;
         const t = tiles[i];
-        if (i % 8 === 0) {
-          showToast(`🔍 自動放大搜尋 QR 中… (${i + 1}/${tiles.length})`);
-          await new Promise(resolve => setTimeout(resolve, 0));
-        }
+        if (i % 4 === 0 && el.photoCancelText) el.photoCancelText.textContent = `${labelPrefix}🔍 自動放大搜尋 QR 中… (${i + 1}/${tiles.length})`;
+        // 每格都讓出主線程，解碼期間畫面保持有反應，唔會假死
+        await new Promise(resolve => setTimeout(resolve, 0));
         // 區塊放大到約 900px 闊嚟解碼
         const scale = Math.min(2, Math.max(1, 900 / t.size));
         text = await decodeQrCanvasStrong(makeCanvas(t.sx, t.sy, t.size, t.size, scale));
-        if (text) { handleQrText(text); return; }
+        if (text) { const parsed = parseQrPayload(text); if (parsed && parsed.plate && parsed.volume > 0) return { parsed }; }
       }
 
       // 3) 最後一招：加強對比後再掃較大區塊
-      showToast('🔍 加強對比再試…');
-      const retryTiles = tiles.filter(t => t.size >= width * 0.5).slice(0, 24);
+      if (el.photoCancelText) el.photoCancelText.textContent = `${labelPrefix}🔍 加強對比再試…`;
+      const retryTiles = photoStopped() ? [] : tiles.filter(t => t.size >= width * 0.5).slice(0, 24);
       for (const t of retryTiles) {
+        if (photoStopped()) break;
+        await new Promise(resolve => setTimeout(resolve, 0));
         const scale = Math.min(2, Math.max(1, 900 / t.size));
         const canvas = enhanceCanvasContrast(makeCanvas(t.sx, t.sy, t.size, t.size, scale));
         text = await decodeQrCanvasStrong(canvas);
-        if (text) { handleQrText(text); return; }
+        if (text) { const parsed = parseQrPayload(text); if (parsed && parsed.plate && parsed.volume > 0) return { parsed }; }
       }
 
-      if (zxingLoadFailed && !zxingLoadOk) {
-        alert('相片入面讀唔到 QR Code，而且強力解碼器載入唔到。\n\n請檢查 GitHub 有冇上載 zxing-reader.js 同 zxing_reader.wasm 兩個檔案，缺一不可。\n\n暫時可以改用鏡頭掃描。');
-      } else {
-        alert('相片入面讀唔到 QR Code，已經試過唔同尺寸、加強對比同自動放大分區搜尋。\n\n試下影近啲、避開反光，或者改用鏡頭掃描。');
-      }
+      if (qrPhotoCancelled) return { error: 'cancelled' };
+      if (photoTimedOut()) return { error: 'timeout' };
+      if (zxingLoadFailed && !zxingLoadOk) return { error: 'loadfail' };
+      return { error: 'notfound' };
     } catch (e) {
-      alert('讀取相片失敗，請再試一次，或者改用鏡頭掃描。');
+      return { error: 'failed' };
     } finally {
       if (objectUrl) URL.revokeObjectURL(objectUrl);
       if (bitmap && bitmap.close) bitmap.close();
+    }
+  }
+
+  // 相片讀取（支援多選）：逐張讀，讀完一次過確認加入，
+  // 車次跟到達時間排，相同就對完成時間
+  async function handleQrPhotos(fileList) {
+    const files = Array.from(fileList || []);
+    if (files.length === 0 || qrPhotoBusy) return;
+    if (typeof jsQR !== 'function') {
+      alert('QR 解碼庫載入唔到，請重新整理頁面再試。');
+      return;
+    }
+    qrPhotoBusy = true;
+    qrPhotoCancelled = false;
+    if (el.photoCancelBar) el.photoCancelBar.style.display = 'flex';
+    const collected = [];
+    const failures = [];
+    try {
+      for (let i = 0; i < files.length; i++) {
+        if (qrPhotoCancelled) break;
+        const prefix = files.length > 1 ? `第 ${i + 1}/${files.length} 張：` : '';
+        if (el.photoCancelText) el.photoCancelText.textContent = `${prefix}🔍 讀緊相片…`;
+        const result = await decodeOnePhoto(files[i], prefix);
+        if (result.parsed) collected.push(result.parsed);
+        else if (result.error !== 'cancelled') failures.push(result.error);
+      }
+    } finally {
+      qrPhotoBusy = false;
+      if (el.photoCancelBar) el.photoCancelBar.style.display = 'none';
       el.qrPhotoInput.value = '';
+    }
+
+    if (collected.length === 0) {
+      if (qrPhotoCancelled) { showToast('✕ 已取消相片讀取'); return; }
+      if (failures.includes('loadfail')) {
+        alert('相片入面讀唔到 QR Code，而且強力解碼器載入唔到。\n\n請檢查 GitHub 有冇上載 zxing-reader.js 同 zxing_reader.wasm 兩個檔案，缺一不可。\n\n暫時可以改用鏡頭掃描。');
+      } else if (failures.includes('timeout')) {
+        alert('有相片讀咗 60 秒都讀唔到，已經自動停低，避免部電話長時間高負載。\n\n試下影近啲、避開反光，或者改用鏡頭掃描。');
+      } else {
+        alert('相片入面讀唔到 QR Code 或者收貨單資料。\n\n試下影近啲、避開反光，或者改用鏡頭掃描。');
+      }
+      return;
+    }
+
+    // 跟到達日期時間排，相同就對完成時間（QR 冇到達時間，用加英泥時間）
+    collected.sort((a, b) => {
+      const ka = `${a.date || currentDate}|${a.arrivalTime || a.mixTime || '99:99'}|${a.completedTime || '99:99'}`;
+      const kb = `${b.date || currentDate}|${b.arrivalTime || b.mixTime || '99:99'}|${b.completedTime || '99:99'}`;
+      return ka.localeCompare(kb);
+    });
+
+    const needConfirm = collected.length > 1 || collected.some(p => p.source === 'ocr');
+    if (needConfirm) {
+      const lines = collected.map((p, i) =>
+        `${i + 1}. ${p.plate}｜${p.deliveryNote || '冇單號'}${plantOfTruck(p) ? '（' + plantOfTruck(p) + '廠）' : ''}｜${p.spec || '未讀到規格'}｜${p.volume} m³｜到 ${p.arrivalTime || p.mixTime || '—'}${p.completedTime ? '｜完 ' + p.completedTime : ''}`
+      ).join('\n');
+      const ok = confirm(
+        `讀到 ${collected.length} 架車，係咪按到達時間順序加入？\n\n${lines}` +
+        (failures.length > 0 ? `\n\n另外有 ${failures.length} 張相讀唔到，唔會加入。` : '') +
+        (qrPhotoCancelled ? '\n\n（你中途取消咗，之後嘅相未讀）' : '')
+      );
+      if (!ok) { showToast('✕ 已取消加入'); return; }
+    }
+
+    let added = 0;
+    let skipped = 0;
+    for (const parsed of collected) {
+      if (addTruckFromQr(parsed, { silent: collected.length > 1 })) added += 1;
+      else skipped += 1;
+    }
+    if (added > 0) {
+      const slot = getCurrentSlot();
+      sortSlotTrucksByTime(slot);
+      saveAllData();
+      render();
+    }
+    if (collected.length > 1) {
+      showToast(`✅ 已加入 ${added} 架車${skipped > 0 ? `，${skipped} 架重複或日期唔同跳過` : ''}${failures.length > 0 ? `，${failures.length} 張讀唔到` : ''}`);
     }
   }
 
@@ -1371,6 +1599,7 @@
     el.editSlump.value = truck.slump || '';
     el.editRemark.value = truck.remark || '';
     if (el.editSpec) el.editSpec.value = truck.spec || '';
+    if (el.editPlant) el.editPlant.value = truck.plant || '';
     el.editModal.classList.remove('hidden');
   }
 
@@ -1401,6 +1630,7 @@
       truck.slump = el.editSlump.value.trim();
       truck.remark = el.editRemark.value.trim();
       if (el.editSpec) truck.spec = el.editSpec.value.trim();
+      if (el.editPlant) truck.plant = el.editPlant.value;
       saveAllData();
       render();
       showToast(`✅ 記錄已更新`);
@@ -1662,6 +1892,12 @@
 
     const btnUnreturn = e.target.closest('.btn-unreturn');
     if (btnUnreturn) unreturnTruck(btnUnreturn.dataset.id);
+
+    const btnEarlier = e.target.closest('.btn-move-earlier');
+    if (btnEarlier) moveTruck(btnEarlier.dataset.id, -1);
+
+    const btnLater = e.target.closest('.btn-move-later');
+    if (btnLater) moveTruck(btnLater.dataset.id, 1);
   });
 
   el.truckList.addEventListener('change', (e) => {
@@ -1682,7 +1918,13 @@
   });
   if (el.btnSelectMode) el.btnSelectMode.addEventListener('click', () => {
     selectMode = !selectMode;
+    if (selectMode) sortMode = false;
     if (!selectMode) selectedTruckIds = new Set();
+    render();
+  });
+  if (el.btnSortMode) el.btnSortMode.addEventListener('click', () => {
+    sortMode = !sortMode;
+    if (sortMode) { selectMode = false; selectedTruckIds = new Set(); }
     render();
   });
 
@@ -1726,10 +1968,21 @@
   el.btnClearDay.addEventListener('click', clearSlot);
 
   if (el.btnScanQr) el.btnScanQr.addEventListener('click', startCameraScan);
-  if (el.btnPhotoQr) el.btnPhotoQr.addEventListener('click', () => el.qrPhotoInput.click());
-  if (el.qrPhotoInput) el.qrPhotoInput.addEventListener('change', (e) => handleQrPhoto(e.target.files[0]));
+  if (el.qrPhotoInput) el.qrPhotoInput.addEventListener('click', () => {
+    el.qrPhotoInput.value = '';
+  });
+  if (el.qrPhotoInput) el.qrPhotoInput.addEventListener('change', (e) => handleQrPhotos(e.target.files));
   if (el.btnCloseCamera) el.btnCloseCamera.addEventListener('click', stopCameraScan);
-  if (el.btnCameraPhoto) el.btnCameraPhoto.addEventListener('click', () => { stopCameraScan(); el.qrPhotoInput.click(); });
+  if (el.btnCancelPhoto) el.btnCancelPhoto.addEventListener('click', () => {
+    qrPhotoCancelled = true;
+    if (el.photoCancelText) el.photoCancelText.textContent = '取消緊…';
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden && qrScanning) stopCameraScan();
+  });
+  if (el.btnCameraPhoto) el.btnCameraPhoto.addEventListener('click', () => {
+    stopCameraScan();
+  });
 
   setInterval(() => {
     try {

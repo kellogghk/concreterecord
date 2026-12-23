@@ -263,3 +263,12 @@ html, body {
 .truck-item.returned { border-color: rgba(239, 83, 80, 0.55); opacity: 0.75; }
 .truck-item.returned .truck-vol { text-decoration: line-through; color: #EF9A9A; }
 .btn-return { color: #FFCDD2 !important; }
+.form-group select { width: 100%; padding: 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg); color: var(--text); font-size: 1rem; }
+
+/* v14: file input visually hidden but clickable via label (some Android browsers block JS click on hidden inputs) */
+.visually-hidden-input { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; clip: rect(0 0 0 0); }
+label.qr-btn { display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
+
+/* v15: cancel bar during photo decode */
+.photo-cancel-bar { position: fixed; left: 50%; transform: translateX(-50%); bottom: 84px; z-index: 1001; display: flex; align-items: center; gap: 12px; background: var(--surface); border: 1px solid var(--primary); color: var(--text); padding: 10px 14px; border-radius: 999px; box-shadow: 0 4px 16px rgba(0,0,0,0.45); font-size: 0.9rem; max-width: calc(100vw - 32px); }
+.photo-cancel-bar button { background: rgba(239, 83, 80, 0.2); color: #FFCDD2; border: 1px solid rgba(239, 83, 80, 0.6); border-radius: 999px; padding: 6px 14px; font-size: 0.9rem; font-weight: 700; cursor: pointer; white-space: nowrap; }
