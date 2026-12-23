@@ -17,7 +17,7 @@
     <!-- Header -->
     <header class="header">
       <div class="header-top">
-        <h1>落石矢進度 <span class="app-version" id="app-version">v10</span></h1>
+        <h1>落石矢進度 <span class="app-version" id="app-version">v11</span></h1>
         <div class="header-actions">
           <button id="btn-report" class="icon-btn" title="生成報表">📋</button>
           <button id="btn-export-csv" class="icon-btn" title="匯出 Excel (CSV)">📊</button>
@@ -110,10 +110,12 @@
       <!-- QR Code 掃描 -->
       <div class="qr-actions">
         <button id="btn-scan-qr" class="qr-btn qr-btn-primary" type="button">📷 掃 QR Code</button>
-        <label id="btn-photo-qr" class="qr-btn" for="qr-photo-input">🖼️ 相片讀取</label>
+        <label id="btn-photo-qr" class="qr-btn" for="qr-photo-input">🖼️ 相片掃 QR</label>
         <input type="file" id="qr-photo-input" accept="image/*" multiple class="visually-hidden-input" />
+        <label id="btn-photo-ocr" class="qr-btn" for="ocr-photo-input">🧾 相片掃收貨單</label>
+        <input type="file" id="ocr-photo-input" accept="image/*" multiple class="visually-hidden-input" />
       </div>
-      <p class="qr-hint">掃送貨單 QR Code 後會自動加入車牌、立方數同加英泥時間；重複送貨單會先警告，唔會重複加入。</p>
+      <p class="qr-hint">掃 QR Code 會自動加入車牌、立方數同加英泥時間；掃收貨單截圖會讀車牌、規格、方量同時間，加入前先俾你核對。相片可以多選，重複送貨單唔會重複加入。</p>
       
       <!-- 第一行：車牌、立方數 -->
       <div class="form-row">
@@ -186,7 +188,7 @@
     </section>
   </div>
 
-  <footer class="app-footer">落石矢進度 <span id="app-version-footer">v10</span></footer>
+  <footer class="app-footer">落石矢進度 <span id="app-version-footer">v11</span></footer>
 
   <!-- Settings Modal -->
   <div id="settings-modal" class="modal hidden">

@@ -2,7 +2,7 @@
   'use strict';
 
   // App 版本：每次出新版，呢度同 sw.js 嘅 CACHE_NAME 一齊改（v1、v2、v3…）
-  const APP_VERSION = 'v10';
+  const APP_VERSION = 'v11';
 
   // ---------- State ----------
   let currentDate = formatDate(new Date());
@@ -115,6 +115,7 @@
     btnScanQr: document.getElementById('btn-scan-qr'),
     btnPhotoQr: document.getElementById('btn-photo-qr'),
     qrPhotoInput: document.getElementById('qr-photo-input'),
+    ocrPhotoInput: document.getElementById('ocr-photo-input'),
     cameraModal: document.getElementById('camera-modal'),
     btnCloseCamera: document.getElementById('btn-close-camera'),
     btnCameraPhoto: document.getElementById('btn-camera-photo'),
@@ -1354,7 +1355,7 @@
   let qrPhotoBusy = false;
   let qrPhotoCancelled = false;
   // 讀一張相（QR 或收貨單 OCR），成功回傳 parsed，失敗回傳 { error }
-  async function decodeOnePhoto(file, labelPrefix) {
+  async function decodeOnePhoto(file, labelPrefix, mode) {
     const photoStartedAt = Date.now();
     const photoTimedOut = () => Date.now() - photoStartedAt > 60000;
     const photoStopped = () => qrPhotoCancelled || photoTimedOut();
@@ -1401,19 +1402,24 @@
       const fullSizes = [2000, 1600, 1400, 1200, 1000, 900, 800]
         .filter(size => size < longEdge);
       fullSizes.unshift(Math.min(longEdge, 2000));
-      for (const size of [...new Set(fullSizes)]) {
+      for (const size of (mode === 'ocr' ? [] : [...new Set(fullSizes)])) {
         if (photoStopped()) break;
         const scale = size / longEdge;
         text = await decodeQrCanvasStrong(makeCanvas(0, 0, width, height, scale));
         if (text) { const parsed = parseQrPayload(text); if (parsed && parsed.plate && parsed.volume > 0) return { parsed }; }
       }
       // 1a) 全張讀唔到 QR，試下係咪收貨單截圖，用 OCR 讀文字
-      if (!photoStopped()) {
+      if (mode === 'ocr' && !photoStopped()) {
         try {
-          if (el.photoCancelText) el.photoCancelText.textContent = `${labelPrefix}🔍 試下用文字辨認讀收貨單…（第一次要載入辨認引擎）`;
+          if (el.photoCancelText) el.photoCancelText.textContent = `${labelPrefix}🔍 用文字辨認讀收貨單…（第一次要載入辨認引擎）`;
           const ocrParsed = await recognizeDeliveryNote(bitmap, width, height);
           if (ocrParsed && !qrPhotoCancelled) return { parsed: ocrParsed };
         } catch (e) { /* OCR 失敗就繼續 QR 搜尋 */ }
+      }
+
+      if (mode === 'ocr') {
+        if (qrPhotoCancelled) return { error: 'cancelled' };
+        return { error: 'notfound' };
       }
 
       // 1b) 加強對比（灰階拉闊）全張再試兩個尺寸
@@ -1507,7 +1513,7 @@
 
   // 相片讀取（支援多選）：逐張讀，讀完一次過確認加入，
   // 車次跟到達時間排，相同就對完成時間
-  async function handleQrPhotos(fileList) {
+  async function handleQrPhotos(fileList, mode) {
     const files = Array.from(fileList || []);
     if (files.length === 0 || qrPhotoBusy) return;
     if (typeof jsQR !== 'function') {
@@ -1524,7 +1530,7 @@
         if (qrPhotoCancelled) break;
         const prefix = files.length > 1 ? `第 ${i + 1}/${files.length} 張：` : '';
         if (el.photoCancelText) el.photoCancelText.textContent = `${prefix}🔍 讀緊相片…`;
-        const result = await decodeOnePhoto(files[i], prefix);
+        const result = await decodeOnePhoto(files[i], prefix, mode);
         if (result.parsed) collected.push(result.parsed);
         else if (result.error !== 'cancelled') failures.push(result.error);
       }
@@ -1532,6 +1538,7 @@
       qrPhotoBusy = false;
       if (el.photoCancelBar) el.photoCancelBar.style.display = 'none';
       el.qrPhotoInput.value = '';
+      if (el.ocrPhotoInput) el.ocrPhotoInput.value = '';
     }
 
     if (collected.length === 0) {
@@ -1541,7 +1548,9 @@
       } else if (failures.includes('timeout')) {
         alert('有相片讀咗 60 秒都讀唔到，已經自動停低，避免部電話長時間高負載。\n\n試下影近啲、避開反光，或者改用鏡頭掃描。');
       } else {
-        alert('相片入面讀唔到 QR Code 或者收貨單資料。\n\n試下影近啲、避開反光，或者改用鏡頭掃描。');
+        alert(mode === 'ocr'
+          ? '相片入面讀唔到收貨單資料。\n\n請用收貨單詳細畫面截圖，確保車牌同各行資料完整入鏡。'
+          : '相片入面讀唔到 QR Code。\n\n試下影近啲、避開反光，或者改用鏡頭掃描。');
       }
       return;
     }
@@ -1971,7 +1980,11 @@
   if (el.qrPhotoInput) el.qrPhotoInput.addEventListener('click', () => {
     el.qrPhotoInput.value = '';
   });
-  if (el.qrPhotoInput) el.qrPhotoInput.addEventListener('change', (e) => handleQrPhotos(e.target.files));
+  if (el.ocrPhotoInput) el.ocrPhotoInput.addEventListener('click', () => {
+    el.ocrPhotoInput.value = '';
+  });
+  if (el.qrPhotoInput) el.qrPhotoInput.addEventListener('change', (e) => handleQrPhotos(e.target.files, 'qr'));
+  if (el.ocrPhotoInput) el.ocrPhotoInput.addEventListener('change', (e) => handleQrPhotos(e.target.files, 'ocr'));
   if (el.btnCloseCamera) el.btnCloseCamera.addEventListener('click', stopCameraScan);
   if (el.btnCancelPhoto) el.btnCancelPhoto.addEventListener('click', () => {
     qrPhotoCancelled = true;
