@@ -2,7 +2,7 @@
   'use strict';
 
   // App 版本：每次出新版，呢度同 sw.js 嘅 CACHE_NAME 一齊改（v1、v2、v3…）
-  const APP_VERSION = 'v11';
+  const APP_VERSION = 'v12';
 
   // ---------- State ----------
   let currentDate = formatDate(new Date());
@@ -1308,13 +1308,31 @@
   }
 
   async function recognizeDeliveryNote(bitmap, width, height) {
-    if (!(await loadOcrScript()) || !window.Tesseract) return null;
+    if (!(await loadOcrScript()) || !window.Tesseract) {
+      throw new Error('辨認引擎主程式載入唔到（ocr/tesseract.min.js）');
+    }
     if (!ocrWorker) {
+      // 先檢查引擎檔案齊唔齊，缺邊個就講明邊個
+      for (const f of ['ocr/worker.min.js', 'ocr/chi_tra.traineddata.gz', 'ocr/eng.traineddata.gz']) {
+        try {
+          const head = await fetch(f, { method: 'HEAD' });
+          if (!head.ok) throw new Error(`搵唔到 ${f}（HTTP ${head.status}），請檢查 GitHub 有冇上載 ocr 資料夾`);
+        } catch (e) {
+          if (e.message && e.message.includes('搵唔到')) throw e;
+          // HEAD 唔支援就照試載入
+        }
+      }
       ocrWorker = await window.Tesseract.createWorker(['chi_tra', 'eng'], 1, {
         workerPath: 'ocr/worker.min.js',
         corePath: 'ocr',
         langPath: 'ocr',
-        gzip: true
+        gzip: true,
+        logger: (m) => {
+          if (el.photoCancelText && m && m.status) {
+            const pct = m.progress != null ? ` ${Math.round(m.progress * 100)}%` : '';
+            el.photoCancelText.textContent = `🔍 辨認引擎：${m.status}${pct}`;
+          }
+        }
       });
     }
     // 主圖縮到闊 1200px 內
@@ -1414,7 +1432,9 @@
           if (el.photoCancelText) el.photoCancelText.textContent = `${labelPrefix}🔍 用文字辨認讀收貨單…（第一次要載入辨認引擎）`;
           const ocrParsed = await recognizeDeliveryNote(bitmap, width, height);
           if (ocrParsed && !qrPhotoCancelled) return { parsed: ocrParsed };
-        } catch (e) { /* OCR 失敗就繼續 QR 搜尋 */ }
+        } catch (e) {
+          return { error: 'ocr', message: (e && e.message) ? e.message : String(e) };
+        }
       }
 
       if (mode === 'ocr') {
@@ -1525,6 +1545,7 @@
     if (el.photoCancelBar) el.photoCancelBar.style.display = 'flex';
     const collected = [];
     const failures = [];
+    const failureDetails = [];
     try {
       for (let i = 0; i < files.length; i++) {
         if (qrPhotoCancelled) break;
@@ -1532,7 +1553,7 @@
         if (el.photoCancelText) el.photoCancelText.textContent = `${prefix}🔍 讀緊相片…`;
         const result = await decodeOnePhoto(files[i], prefix, mode);
         if (result.parsed) collected.push(result.parsed);
-        else if (result.error !== 'cancelled') failures.push(result.error);
+        else if (result.error !== 'cancelled') { failures.push(result.error); failureDetails.push(result); }
       }
     } finally {
       qrPhotoBusy = false;
@@ -1543,7 +1564,10 @@
 
     if (collected.length === 0) {
       if (qrPhotoCancelled) { showToast('✕ 已取消相片讀取'); return; }
-      if (failures.includes('loadfail')) {
+      const ocrFailure = failureDetails.find(f => f.error === 'ocr');
+      if (ocrFailure) {
+        alert(`收貨單辨認引擎出問題：\n\n${ocrFailure.message}\n\n請確認 GitHub 已上載成個 ocr 資料夾（6 個檔案），再重新整理頁面試一次。`);
+      } else if (failures.includes('loadfail')) {
         alert('相片入面讀唔到 QR Code，而且強力解碼器載入唔到。\n\n請檢查 GitHub 有冇上載 zxing-reader.js 同 zxing_reader.wasm 兩個檔案，缺一不可。\n\n暫時可以改用鏡頭掃描。');
       } else if (failures.includes('timeout')) {
         alert('有相片讀咗 60 秒都讀唔到，已經自動停低，避免部電話長時間高負載。\n\n試下影近啲、避開反光，或者改用鏡頭掃描。');
