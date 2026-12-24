@@ -2,7 +2,7 @@
   'use strict';
 
   // App 版本：每次出新版，呢度同 sw.js 嘅 CACHE_NAME 一齊改（v1、v2、v3…）
-  const APP_VERSION = 'v15';
+  const APP_VERSION = 'v16';
 
   // ---------- State ----------
   let currentDate = formatDate(new Date());
@@ -1257,7 +1257,48 @@
   function parseDeliveryNoteOcr(text, plateText) {
     const flat = String(text || '').replace(/\s+/g, '');
     const pick = (re) => { const m = flat.match(re); return m ? m[1] : ''; };
-    const plateMatch = String(plateText || '').toUpperCase().match(/\b[A-Z]{1,2}\d{3,4}\b/);
+    // 車牌容錯：S 誤讀做 5、Z 誤讀做 2 之類，按「1–2 字母 + 3–4 數字」格式修正
+    const plate = (() => {
+      const exact = String(plateText || '').toUpperCase().match(/\b[A-Z]{1,2}\d{3,4}\b/);
+      if (exact) return exact[0];
+      const toLetter = { '0': 'O', '1': 'I', '2': 'Z', '5': 'S', '6': 'G', '8': 'B' };
+      const toDigit = { O: '0', I: '1', Z: '2', S: '5', G: '6', B: '8' };
+      const tokens = String(plateText || '').toUpperCase().match(/[A-Z0-9]{4,7}/g) || [];
+      let best = null;
+      for (const token of tokens) {
+        for (let letters = 1; letters <= 2; letters++) {
+          for (let digits = 3; digits <= 4; digits++) {
+            const variants = [];
+            if (token.length === letters + digits) variants.push({ t: token, penalty: 0 });
+            if (token.length === letters + digits + 1) {
+              for (let i = letters; i < token.length; i++) {
+                variants.push({ t: token.slice(0, i) + token.slice(i + 1), penalty: 2 });
+              }
+            }
+            for (const { t, penalty } of variants) {
+              let out = '';
+              let score = penalty;
+              let ok = true;
+              for (let i = 0; i < t.length; i++) {
+                const ch = t[i];
+                if (i < letters) {
+                  if (/[A-Z]/.test(ch)) out += ch;
+                  else if (toLetter[ch]) { out += toLetter[ch]; score += 1; }
+                  else { ok = false; break; }
+                } else {
+                  if (/\d/.test(ch)) out += ch;
+                  else if (toDigit[ch]) { out += toDigit[ch]; score += 1; }
+                  else { ok = false; break; }
+                }
+              }
+              if (ok && (!best || score < best.score)) best = { plate: out, score };
+            }
+          }
+        }
+      }
+      return best && best.score <= 3 ? best.plate : '';
+    })();
+    const plateMatch = plate ? [plate] : null;
     // 單號容錯：唔使跟住標籤，成版搵 G/T 開頭編號，數字位常見誤讀 O/I/l 修正返
     let deliveryNote = pick(/送貨單編號([GT][A-Z][0-9OIl]{6,8})/i).toUpperCase();
     if (!deliveryNote) deliveryNote = pick(/([GT][A-Z][0-9OIl]{7})/i).toUpperCase();
