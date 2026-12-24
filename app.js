@@ -2,7 +2,7 @@
   'use strict';
 
   // App 版本：每次出新版，呢度同 sw.js 嘅 CACHE_NAME 一齊改（v1、v2、v3…）
-  const APP_VERSION = 'v13';
+  const APP_VERSION = 'v15';
 
   // ---------- State ----------
   let currentDate = formatDate(new Date());
@@ -1258,15 +1258,37 @@
     const flat = String(text || '').replace(/\s+/g, '');
     const pick = (re) => { const m = flat.match(re); return m ? m[1] : ''; };
     const plateMatch = String(plateText || '').toUpperCase().match(/\b[A-Z]{1,2}\d{3,4}\b/);
-    const deliveryNote = pick(/送貨單編號([GT][A-Z]\d{6,8})/i).toUpperCase();
-    const dateRaw = pick(/送貨日期(\d{1,2}\/\d{1,2}\/\d{4})/);
-    let spec = pick(/混凝土級別(D\d+\/\d+\/\d+(?:PFA\+?Krystaline|PFA)?)/i);
+    // 單號容錯：唔使跟住標籤，成版搵 G/T 開頭編號，數字位常見誤讀 O/I/l 修正返
+    let deliveryNote = pick(/送貨單編號([GT][A-Z][0-9OIl]{6,8})/i).toUpperCase();
+    if (!deliveryNote) deliveryNote = pick(/([GT][A-Z][0-9OIl]{7})/i).toUpperCase();
+    if (deliveryNote) {
+      deliveryNote = deliveryNote.slice(0, 2) + deliveryNote.slice(2).replace(/O/g, '0').replace(/[Il]/g, '1');
+    }
+    const dateRaw = pick(/送貨日期(\d{1,2}\/\d{1,2}\/\d{4})/) || pick(/(\d{1,2}\/\d{1,2}\/\d{4})/);
+    let spec = pick(/混凝土級別(D\d{1,3}\/\d{1,2}\/\d{2,3}(?:PFA\+?Krystaline|PFA)?)/i) ||
+      pick(/(D\d{1,3}\/\d{1,2}\/\d{2,3}(?:PFA\+?Krystaline|PFA)?)/i);
     if (spec) {
       spec = spec.replace(/PFA\+?Krystaline/i, 'PFA + Krystaline').replace(/PFA$/i, 'PFA');
-      spec = spec.replace(/^(D\d+\/\d+\/\d+)(PFA)/i, '$1 $2');
+      spec = spec.replace(/^(D\d{1,3}\/\d{1,2}\/\d{2,3})(PFA)/i, '$1 $2');
     }
-    const volume = parseFloat(pick(/此載數量(\d+(?:\.\d+)?)/));
-    const cumulative = parseFloat(pick(/累計送貨數量(\d+(?:\.\d+)?)/));
+    const volumeRaw = pick(/此載數量(\d+(?:\.\d+)?)/);
+    const cumulativeRaw = pick(/累計送貨數量(\d+(?:\.\d+)?)/);
+    // 分欄版面會將兩個數黐埋（例如 7.5066.80），小數位多過兩位即係黐埋咗，唔用
+    let volume = /\.\d{3,}/.test(volumeRaw) ? NaN : parseFloat(volumeRaw);
+    let cumulative = /\.\d{3,}/.test(cumulativeRaw) ? NaN : parseFloat(cumulativeRaw);
+    if (!(volume > 0) || isNaN(cumulative)) {
+      // 後備（標籤同數值分開兩欄嘅版面）：小數按出現次序，第一個係此載、第二個係累計
+      const spaced = String(text || '').replace(/\s+/g, ' ');
+      const decimals = [...spaced.matchAll(/(\d+\.\d{1,2})/g)].map(m => parseFloat(m[1]));
+      if (!(volume > 0)) {
+        const candidate = decimals.find(v => v >= 3 && v <= 12);
+        if (candidate) volume = candidate;
+      }
+      if (isNaN(cumulative)) {
+        const rest = decimals.filter(v => v !== volume);
+        if (rest.length > 0) cumulative = rest[0];
+      }
+    }
     const timeOf = (label) => {
       const m = flat.match(new RegExp(label + '(\\d{1,2}:\\d{2})'));
       return m ? m[1].padStart(5, '0') : '';
@@ -1276,17 +1298,34 @@
       const [d, m, y] = dateRaw.split('/');
       date = `${y}-${m.padStart(2, '0')}-${d.padStart(2, '0')}`;
     }
-    if (!plateMatch || !deliveryNote || !(volume > 0)) return null;
+    if (!plateMatch || !deliveryNote || !(volume > 0)) {
+      const missing = [];
+      if (!plateMatch) missing.push('車牌');
+      if (!deliveryNote) missing.push('送貨單編號');
+      if (!(volume > 0)) missing.push('此載數量');
+      return { __missing: missing };
+    }
+    // 時間後備：標籤同數值分欄時，按出現次序 加英泥→到地盤→開始→完畢
+    let mixTime = timeOf('加英泥時間');
+    let arrivalTime = timeOf('到地盤時間');
+    let completedTime = timeOf('落貨完畢時間') || null;
+    if (!mixTime || !arrivalTime || !completedTime) {
+      const spaced = String(text || '').replace(/\s+/g, ' ');
+      const times = [...spaced.matchAll(/(\d{1,2}:\d{2})/g)].map(m => m[1].padStart(5, '0'));
+      if (!mixTime && times.length >= 1) mixTime = times[0];
+      if (!arrivalTime && times.length >= 4) arrivalTime = times[1];
+      if (!completedTime && times.length >= 4) completedTime = times[3];
+    }
     return {
       plate: plateMatch[0],
       deliveryNote,
       date,
       spec,
-      mixTime: timeOf('加英泥時間'),
+      mixTime,
       volume,
       cumulativeVolume: isNaN(cumulative) ? null : cumulative,
-      arrivalTime: timeOf('到地盤時間'),
-      completedTime: timeOf('落貨完畢時間') || null,
+      arrivalTime,
+      completedTime,
       productCode: '',
       source: 'ocr',
       raw: String(text || '')
@@ -1295,6 +1334,7 @@
   window.__parseDeliveryNoteOcr = parseDeliveryNoteOcr;
 
   let ocrWorker = null;
+  let ocrUseCount = 0;
   let ocrScriptLoaded = false;
   function loadOcrScript() {
     if (ocrScriptLoaded || window.Tesseract) { ocrScriptLoaded = true; return Promise.resolve(true); }
@@ -1310,6 +1350,12 @@
   async function recognizeDeliveryNote(bitmap, width, height) {
     if (!(await loadOcrScript()) || !window.Tesseract) {
       throw new Error('辨認引擎主程式載入唔到（tesseract.min.js）');
+    }
+    // 每讀 10 張就重啟引擎，避免長時間批量讀取記憶體越積越多變慢/失敗
+    if (ocrWorker && ocrUseCount >= 10) {
+      try { await ocrWorker.terminate(); } catch (e) { /* ignore */ }
+      ocrWorker = null;
+      ocrUseCount = 0;
     }
     if (!ocrWorker) {
       // 先檢查引擎檔案齊唔齊，缺邊個就講明邊個
@@ -1341,7 +1387,8 @@
     main.width = Math.round(width * mainScale);
     main.height = Math.round(height * mainScale);
     main.getContext('2d').drawImage(bitmap, 0, 0, main.width, main.height);
-    const { data } = await ocrWorker.recognize(main);
+    ocrUseCount += 1;
+    let { data } = await ocrWorker.recognize(main);
     if (qrPhotoCancelled) return null;
     // 車牌喺最頂橙色欄，白字橙底：裁頂部、反白做黑字白底再認
     const plateCanvas = document.createElement('canvas');
@@ -1362,12 +1409,26 @@
       tessedit_pageseg_mode: '11',
       tessedit_char_whitelist: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'
     });
-    const plateResult = await ocrWorker.recognize(plateCanvas);
+    let plateResult = await ocrWorker.recognize(plateCanvas);
     await ocrWorker.setParameters({
       tessedit_pageseg_mode: '3',
       tessedit_char_whitelist: ''
     });
-    return parseDeliveryNoteOcr(data.text, plateResult.data.text);
+    let parsed = parseDeliveryNoteOcr(data.text, plateResult.data.text);
+    if (parsed && !parsed.__missing) return parsed;
+
+    // 重試：主圖加強對比再認一次（有時第一轉會漏行）
+    if (!qrPhotoCancelled) {
+      try {
+        const retryCanvas = enhanceCanvasContrast(main);
+        const retry = await ocrWorker.recognize(retryCanvas);
+        const retryParsed = parseDeliveryNoteOcr(retry.data.text, plateResult.data.text);
+        if (retryParsed && !retryParsed.__missing) return retryParsed;
+        if (retryParsed && retryParsed.__missing && parsed && parsed.__missing &&
+            retryParsed.__missing.length < parsed.__missing.length) parsed = retryParsed;
+      } catch (e) { /* 用返第一轉結果 */ }
+    }
+    return parsed;
   }
 
   let qrPhotoBusy = false;
@@ -1431,6 +1492,9 @@
         try {
           if (el.photoCancelText) el.photoCancelText.textContent = `${labelPrefix}🔍 用文字辨認讀收貨單…（第一次要載入辨認引擎）`;
           const ocrParsed = await recognizeDeliveryNote(bitmap, width, height);
+          if (ocrParsed && ocrParsed.__missing) {
+            return { error: 'ocr-missing', message: `讀唔到${ocrParsed.__missing.join('、')}` };
+          }
           if (ocrParsed && !qrPhotoCancelled) return { parsed: ocrParsed };
         } catch (e) {
           return { error: 'ocr', message: (e && e.message) ? e.message : String(e) };
@@ -1572,8 +1636,9 @@
       } else if (failures.includes('timeout')) {
         alert('有相片讀咗 60 秒都讀唔到，已經自動停低，避免部電話長時間高負載。\n\n試下影近啲、避開反光，或者改用鏡頭掃描。');
       } else {
+        const missingDetail = failureDetails.filter(f => f.message).map(f => f.message).join('；');
         alert(mode === 'ocr'
-          ? '相片入面讀唔到收貨單資料。\n\n請用收貨單詳細畫面截圖，確保車牌同各行資料完整入鏡。'
+          ? `相片入面讀唔到收貨單資料${missingDetail ? '（' + missingDetail + '）' : ''}。\n\n請用收貨單詳細畫面截圖，確保車牌同各行資料完整入鏡。`
           : '相片入面讀唔到 QR Code。\n\n試下影近啲、避開反光，或者改用鏡頭掃描。');
       }
       return;
@@ -1593,7 +1658,7 @@
       ).join('\n');
       const ok = confirm(
         `讀到 ${collected.length} 架車，係咪按到達時間順序加入？\n\n${lines}` +
-        (failures.length > 0 ? `\n\n另外有 ${failures.length} 張相讀唔到，唔會加入。` : '') +
+        (failures.length > 0 ? `\n\n另外有 ${failures.length} 張相讀唔到，唔會加入（${failureDetails.map(f => f.message || f.error).join('；')}）。` : '') +
         (qrPhotoCancelled ? '\n\n（你中途取消咗，之後嘅相未讀）' : '')
       );
       if (!ok) { showToast('✕ 已取消加入'); return; }
