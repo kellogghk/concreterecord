@@ -2,7 +2,7 @@
   'use strict';
 
   // App 版本：每次出新版，呢度同 sw.js 嘅 CACHE_NAME 一齊改（v1、v2、v3…）
-  const APP_VERSION = 'v16';
+  const APP_VERSION = 'v17';
 
   // ---------- State ----------
   let currentDate = formatDate(new Date());
